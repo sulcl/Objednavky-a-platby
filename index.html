@@ -81,12 +81,30 @@ input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;accent-color:var(--acc
 .lockbox{background:#efe4da;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:12px 0}
 .errbox{background:#f7e3e0;border:1px solid var(--bad);border-radius:12px;padding:12px 14px;margin:12px 0}
 .warnbox{background:var(--warnbg);border:1px solid var(--warn);border-radius:12px;padding:12px 14px;margin:12px 0}
+.svcPicker{margin:0}
+.svcSearch{margin:0 0 8px}
+.svcList{max-height:296px;overflow:auto;border:1.5px solid var(--line);border-radius:12px;background:#fff;-webkit-overflow-scrolling:touch}
+.svcHead{position:sticky;top:0;background:#efe4da;color:var(--accent2);font-size:13.5px;font-weight:700;padding:7px 12px;z-index:1}
+.svcRow{display:flex;align-items:stretch;border-bottom:1px solid var(--line)}
+.svcRow:last-child{border-bottom:0}
+.svcRow.sel{background:#e2efe4}
+.svcPick{flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:none;border:0;padding:13px 12px;font-size:16.5px;color:var(--ink);text-align:left;cursor:pointer;min-height:54px;font-family:inherit}
+.svcPick .grow{overflow:hidden;text-overflow:ellipsis}
+.svcRow.sel .svcPick{font-weight:700}
+.svcCheck{flex:0 0 auto;color:var(--ok);font-weight:800;width:18px}
+.starBtn{flex:0 0 54px;background:none;border:0;border-left:1px solid var(--line);font-size:25px;line-height:1;color:#c9b3a4;cursor:pointer;min-height:54px}
+.starBtn.on{color:#e0a100}
+.starBtn:active{transform:scale(.92)}
+.svcEmpty{padding:18px 14px;color:var(--muted);text-align:center}
+h2.doneHead{color:var(--muted);font-size:16.5px;margin-top:24px}
+.eveningCard{display:block;width:100%;text-align:left;background:#efe4da;border:1.5px solid var(--accent);border-radius:var(--radius);padding:15px 16px;margin:0 0 14px;font-size:17px;color:var(--ink);cursor:pointer;font-family:inherit}
+.eveningCard b{color:var(--accent2)}
 @media print{body>*{display:none}#printArea{display:block!important}}
 #printArea{display:none}
 </style>
 </head>
 <body>
-<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">Deník a EET · pilotní verze 0.5.1</div></header>
+<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">Deník a EET · pilotní verze 0.6.0</div></header>
 <div id="prodBanner">⚠️ OSTRÝ REŽIM EET – tržby se evidují doopravdy</div>
 <div id="updateBar"><span>✨ Nová verze aplikace je připravená.</span><button class="btn small" id="updateBtn">Aktualizovat</button></div>
 <main id="view"></main>
@@ -106,7 +124,7 @@ input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;accent-color:var(--acc
 //# sourceMappingURL=forge.min.js.map</script>
 <script>
 'use strict';
-const APP_VERSION='0.5.1';
+const APP_VERSION='0.6.0';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
@@ -136,11 +154,11 @@ let S=null;
 function seedState(){
   const t=todayKey(),tm=addDays(t,1),y=addDays(t,-1);
   const services=[
-    {id:uid(),name:'Kosmetické ošetření',price:990},
-    {id:uid(),name:'Barvení řas a obočí',price:350},
-    {id:uid(),name:'Líčení',price:750},
-    {id:uid(),name:'Manikúra',price:450},
-    {id:uid(),name:'Pedikúra',price:550},
+    {id:uid(),name:'Kosmetické ošetření',price:990,fav:false,uses:0},
+    {id:uid(),name:'Barvení řas a obočí',price:350,fav:false,uses:0},
+    {id:uid(),name:'Líčení',price:750,fav:false,uses:0},
+    {id:uid(),name:'Manikúra',price:450,fav:false,uses:0},
+    {id:uid(),name:'Pedikúra',price:550,fav:false,uses:0},
   ];
   const appt=(day,time,name,phone,svc,note)=>({id:uid(),day,time,name,phone,service:svc.name,price:svc.price,note:note||'',status:'objednano',sample:true});
   return {version:1,seeded:true,services,
@@ -167,6 +185,8 @@ function migrateState(){
   (S.eetQueue||[]).forEach(q=>{if(q.sending){delete q.sending;changed=true}});
   if(S.settings.countStatOther===undefined){S.settings.countStatOther=true;changed=true}
   if(S.settings.countNoShow===undefined){S.settings.countNoShow=false;changed=true}
+  (S.services||[]).forEach(sv=>{if(sv.fav===undefined){sv.fav=false;changed=true}
+    if(sv.uses===undefined){sv.uses=(S.diary||[]).filter(d=>d.service===sv.name).length;changed=true}});
   (S.diary||[]).forEach(d=>{if(!d.outcome){const a=(S.appointments||[]).find(x=>x.id===d.apptId);
     d.outcome=d.inDiary?'zaplaceno':(a&&['zruseno','nedostavila','statistika'].includes(a.status)?a.status:'statistika');changed=true}});
   (S.appointments||[]).forEach(a=>{
@@ -237,6 +257,15 @@ function renderDnes(){
     <button class="${selDay===t?'on':''}" onclick="selDay='${t}';render()">Dnes</button>
     <button class="${selDay===addDays(t,1)?'on':''}" onclick="selDay='${addDays(t,1)}';render()">Zítra</button>
     <button onclick="pickDay()">📆 Jiný den</button></div>`;
+  /* Večerní přehled zítřka (bez push notifikací – rozhodnutí Luďka 16. 12. 2026):
+     od 18:00 karta nahoře na Dnes, klepnutí otevře přehled Zítra. */
+  if(selDay===t&&new Date().getHours()>=18){
+    const tmList=S.appointments.filter(a=>a.day===addDays(t,1)&&a.status==='objednano')
+      .sort((x,y)=>x.time.localeCompare(y.time));
+    if(tmList.length)h+=`<button class="eveningCard" id="eveningCard" onclick="selDay='${addDays(t,1)}';render()">
+      🌙 <b>Zítra vás čeká:</b> ${tmList.length} ${tmList.length===1?'objednávka':tmList.length<5?'objednávky':'objednávek'},
+      první v ${esc(tmList[0].time)} <span class="meta">› zobrazit přehled</span></button>`;
+  }
   if(S.seeded)h+=`<div class="warnbox">Tohle jsou <b>ukázková data</b> na vyzkoušení.
     <div class="btnrow"><button class="btn small" onclick="clearSample()">Smazat ukázková data</button></div></div>`;
   if(overdue.length&&selDay===t){
@@ -245,7 +274,13 @@ function renderDnes(){
   }
   h+=`<h2>${selDay===t?'Dnes':selDay===addDays(t,1)?'Zítra':''} ${fmtDay(selDay)}</h2>`;
   if(selDay===addDays(t,1)&&list.length)h+=`<p class="meta">Večerní přehled: zítra ${list.length} ${list.length===1?'objednávka':list.length<5?'objednávky':'objednávek'}, první v ${esc(list[0].time)}.</p>`;
-  h+=list.length?list.map(apptCard).join(''):'<div class="empty">Žádné objednávky.<br>Přidejte první tlačítkem + Objednávka.</div>';
+  /* Nevyřízené nahoře podle času, vyřízené propadají dolů do vlastní sekce. */
+  const open=list.filter(a=>a.status==='objednano'),done=list.filter(a=>a.status!=='objednano');
+  if(!list.length)h+='<div class="empty">Žádné objednávky.<br>Přidejte první tlačítkem + Objednávka.</div>';
+  else{
+    h+=open.length?open.map(apptCard).join(''):'<p class="meta">Všechny objednávky na tento den jsou vyřízené. 🎉</p>';
+    if(done.length)h+=`<h2 class="doneHead">Vyřízené (${done.length})</h2>`+done.map(apptCard).join('');
+  }
   const q=S.eetQueue.filter(x=>x.status==='ceka');
   if(q.length)h+=`<div class="warnbox">📤 Ve frontě na odeslání do EET: <b>${q.length}</b> ${q.length===1?'tržba':'tržby'}.
     <div class="btnrow"><button class="btn small primary" onclick="processQueue(true)">Odeslat teď</button></div></div>`;
@@ -260,12 +295,12 @@ async function clearSample(){const ids=new Set(S.appointments.filter(a=>a.sample
 /* ---------- Objednávka: nová / editace ---------- */
 function apptForm(id){
   const a=id?S.appointments.find(x=>x.id===id):null;
-  const svcOpts=S.services.map(s=>`<option value="${esc(s.name)}" data-price="${s.price}" ${a&&a.service===s.name?'selected':''}>${esc(s.name)} – ${kc(s.price)}</option>`).join('');
+  const defSvc=a?null:defaultService();
   openSheet(`<h2>${a?'Upravit objednávku':'Nová objednávka'}</h2>
   <label>Jméno klientky</label><input id="fName" value="${esc(a?.name||'')}" placeholder="např. Jana Nováková" autocomplete="off">
   <label>Telefon (nepovinné)</label><input id="fPhone" type="tel" value="${esc(a?.phone||'')}" placeholder="+420 …">
-  <label>Služba</label><select id="fService" onchange="document.getElementById('fPrice').value=this.selectedOptions[0].dataset.price">${svcOpts}<option value="" ${a&&!S.services.some(s=>s.name===a.service)?'selected':''}>Jiná služba…</option></select>
-  <label>Cena (Kč)</label><input id="fPrice" type="number" inputmode="decimal" min="0" step="1" value="${a?a.price:(S.services[0]?.price??0)}">
+  <label>Služba</label>${svcPickerHtml('fService',a?a.service:(defSvc?defSvc.name:''),'fPrice',{allowOther:true})}
+  <label>Cena (Kč)</label><input id="fPrice" type="number" inputmode="decimal" min="0" step="1" value="${a?a.price:(defSvc?defSvc.price:0)}">
   <label>Datum</label><input id="fDay" type="date" value="${a?a.day:selDay}">
   <label>Čas</label><input id="fTime" type="time" value="${a?a.time:'10:00'}">
   <label>Poznámka</label><textarea id="fNote" placeholder="nepovinné">${esc(a?.note||'')}</textarea>
@@ -306,9 +341,83 @@ function syncQueue(entry){
   if(q){q.amount=entry.amount;entry.eet={queued:true,porad:q.porad}}
   else enqueueEet(entry);
 }
-function svcOptions(selected){
-  return S.services.map(s=>`<option value="${esc(s.name)}" data-price="${s.price}" ${selected===s.name?'selected':''}>${esc(s.name)} – ${kc(s.price)}</option>`).join('')
-    +(selected&&!S.services.some(s=>s.name===selected)?`<option value="${esc(selected)}" selected>${esc(selected)}</option>`:'');
+/* ---------- Výběr služby z ceníku (0.6.0) ----------
+   Hledání bez diakritiky, oblíbené hvězdičkou a nejčastější podle použití,
+   aby byl výběr rychlý i v dlouhém ceníku (Eva má 47 položek). Stejný picker
+   v nové objednávce, vyřízení i změně vyřízení. Hvězdička je samostatné
+   velké tlačítko – klepnutí na ni službu nevybere. */
+const normTxt=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+const svcAlpha=list=>[...list].sort((a,b)=>a.name.localeCompare(b.name,'cs'));
+const favServices=()=>svcAlpha(S.services.filter(s=>s.fav));
+const topServices=()=>S.services.filter(s=>(s.uses||0)>0&&!s.fav)
+  .sort((a,b)=>(b.uses-a.uses)||String(b.lastUsed||'').localeCompare(String(a.lastUsed||''))||a.name.localeCompare(b.name,'cs'))
+  .slice(0,5);
+const defaultService=()=>favServices()[0]||topServices()[0]||svcAlpha(S.services)[0]||null;
+function countUse(serviceName){
+  const sv=S.services.find(x=>x.name===serviceName);
+  if(sv){sv.uses=(sv.uses||0)+1;sv.lastUsed=new Date().toISOString()}
+}
+let pickerState={};
+function svcPickerHtml(id,selected,priceId,opts={}){
+  pickerState[id]={selected:selected||'',priceId,query:'',allowOther:!!opts.allowOther};
+  return `<div class="svcPicker">
+  <input class="svcSearch" id="${id}Search" type="search" placeholder="🔎 Hledat službu…" autocomplete="off"
+    oninput="svcSearch('${id}',this.value)">
+  <div class="svcList" id="${id}List">${svcListHtml(id)}</div>
+  <input type="hidden" id="${id}" value="${esc(selected||'')}"></div>`;
+}
+function svcRowHtml(id,sv,selected){
+  const sel=selected===sv.name;
+  return `<div class="svcRow ${sel?'sel':''}">
+    <button type="button" class="svcPick" data-svc="${esc(sv.name)}" onclick="svcPick('${id}',this.dataset.svc)">
+      <span class="svcCheck">${sel?'✓':''}</span><span class="grow">${esc(sv.name)}</span>
+      <span class="price">${kc(sv.price)}</span></button>
+    <button type="button" class="starBtn ${sv.fav?'on':''}" aria-label="${sv.fav?'Odebrat z oblíbených':'Přidat do oblíbených'}: ${esc(sv.name)}"
+      onclick="toggleFav('${sv.id}','${id}')">${sv.fav?'★':'☆'}</button></div>`;
+}
+function svcListHtml(id){
+  const st=pickerState[id];if(!st)return'';
+  const q=normTxt(st.query);
+  if(q){
+    const toks=q.split(/\s+/).filter(Boolean);
+    const found=svcAlpha(S.services.filter(sv=>toks.every(t=>normTxt(sv.name).includes(t))));
+    if(!found.length)return `<div class="svcEmpty">Nic jsme nenašli pro „${esc(st.query.trim())}“.<br>Zkuste kratší slovo.</div>`;
+    return found.map(sv=>svcRowHtml(id,sv,st.selected)).join('');
+  }
+  if(!S.services.length)return `<div class="svcEmpty">Ceník je zatím prázdný.<br>Služby přidáte na obrazovce Ceník.</div>`;
+  let h='';
+  if(st.selected&&!S.services.some(sv=>sv.name===st.selected)){
+    h+=`<div class="svcHead">Vybraná</div><div class="svcRow sel">
+      <button type="button" class="svcPick" data-svc="${esc(st.selected)}" onclick="svcPick('${id}',this.dataset.svc)">
+      <span class="svcCheck">✓</span><span class="grow">${esc(st.selected)}</span></button></div>`;
+  }
+  const fav=favServices(),top=topServices();
+  if(fav.length)h+=`<div class="svcHead">★ Oblíbené</div>`+fav.map(sv=>svcRowHtml(id,sv,st.selected)).join('');
+  if(top.length)h+=`<div class="svcHead">Nejčastější</div>`+top.map(sv=>svcRowHtml(id,sv,st.selected)).join('');
+  h+=`<div class="svcHead">Vše</div>`+svcAlpha(S.services).map(sv=>svcRowHtml(id,sv,st.selected)).join('');
+  if(st.allowOther)h+=`<div class="svcRow ${st.selected===''?'sel':''}">
+    <button type="button" class="svcPick" onclick="svcPick('${id}','')">
+    <span class="svcCheck">${st.selected===''?'✓':''}</span><span class="grow">Jiná služba…</span></button></div>`;
+  return h;
+}
+function svcSearch(id,q){
+  const st=pickerState[id];if(!st)return;st.query=q;
+  const list=document.getElementById(id+'List');if(list)list.innerHTML=svcListHtml(id);
+}
+function svcPick(id,name){
+  const st=pickerState[id];if(!st)return;st.selected=name;
+  const hidden=document.getElementById(id);if(hidden)hidden.value=name;
+  const sv=S.services.find(x=>x.name===name);
+  const price=document.getElementById(st.priceId);
+  if(sv&&price)price.value=sv.price;
+  const list=document.getElementById(id+'List');if(list)list.innerHTML=svcListHtml(id);
+}
+async function toggleFav(svcId,pickerId){
+  const sv=S.services.find(x=>x.id===svcId);if(!sv)return;
+  sv.fav=!sv.fav;
+  await saveState();
+  if(pickerId){const list=document.getElementById(pickerId+'List');if(list)list.innerHTML=svcListHtml(pickerId)}
+  else render();
 }
 function methodSeg(id,selected){
   return `<div class="seg" id="${id}">${[['hotovost','Hotovost'],['qr','QR'],['karta','Karta'],['prevod','Převod']]
@@ -326,7 +435,7 @@ function settleForm(id,prefill){
   if(!guardChange(a))return;
   const service=prefill?.service||a.service,price=prefill?.price??a.price,method=prefill?.method||'hotovost';
   openSheet(`<h2>✓ Zaplaceno – do deníku (EET)</h2><p class="meta">${esc(a.name)} · proběhlo a bylo zaplaceno.</p>
-  <label>Služba</label><select id="sService" onchange="document.getElementById('sPrice').value=this.selectedOptions[0].dataset.price">${svcOptions(service)}</select>
+  <label>Služba</label>${svcPickerHtml('sService',service,'sPrice')}
   <label>Cena (Kč)</label><input id="sPrice" type="number" inputmode="decimal" min="0" step="1" value="${price}">
   <label>Jak klientka zaplatila?</label>${methodSeg('sMethod',method)}
   <p class="meta">Dalším krokem si zápis ještě v klidu zkontrolujete – nic se zatím neodešle.</p>
@@ -369,6 +478,7 @@ async function applyDiary(){
   if(!guardChange(a)){closeSheet();render();return}
   const oldStatus=a.status;
   let entry=diaryOf(a.id);
+  const prevService=entry?entry.service:null;
   const wasDiary=!!(entry&&entry.inDiary);
   a.service=p.service;a.price=p.price;a.method=p.method;a.status='zaplaceno';
   if(!wasDiary)a.paidAt=new Date().toISOString();
@@ -378,6 +488,7 @@ async function applyDiary(){
     if(p.note!==undefined)entry.note=p.note;
     if(!wasDiary){entry.at=a.paidAt}
     entry.day=entryDay(entry)}
+  if(oldStatus==='objednano'||(prevService&&prevService!==p.service))countUse(p.service);
   audit(oldStatus==='objednano'?'zaplaceno':'zmena-vyrizeni',
     `${a.name} ${kc(p.price)} ${p.method} → deník${oldStatus!=='objednano'?' (dřív '+oldStatus+')':''}`);
   syncQueue(entry);
@@ -391,7 +502,7 @@ function statForm(id){
   openSheet(`<h2>Jen do statistiky (bez EET)</h2>
   <p class="meta">${esc(a.name)} · objednávka nedopadla nebo nebyla zaplacena. Zapíše se jen do statistiky,
   aby bylo vidět, kolik by tržby dělaly i s ní. Do deníku ani do EET nepatří.</p>
-  <label>Služba</label><select id="stService" onchange="document.getElementById('stPrice').value=this.selectedOptions[0].dataset.price">${svcOptions(a.service)}</select>
+  <label>Služba</label>${svcPickerHtml('stService',a.service,'stPrice')}
   <label>Cena služby (Kč)</label><input id="stPrice" type="number" inputmode="decimal" min="0" step="1" value="${a.price}">
   <label>Poznámka (nepovinná)</label><input id="stNote" placeholder="jen když chcete">
   <div class="btnrow"><button class="btn primary" onclick="toStat('${id}')">Uložit jen do statistiky</button>
@@ -443,6 +554,7 @@ async function applyOutcome(a,status,{service,price,note}){
     entry.day=entryDay(entry);
     syncQueue(entry);
   }
+  if(oldStatus==='objednano'&&status!=='objednano')countUse(service);
   audit('zmena-vyrizeni',`${a.name} ${kc(price)} ${oldStatus} → ${status}${note?' ('+note+')':''}`);
   await saveState();closeSheet();render();
 }
@@ -460,7 +572,7 @@ function changeFormAppt(id,prefill){
   openSheet(`<h2>Změnit vyřízení</h2>
   <p class="meta">${esc(a.name)} · teď: <b>${STATUS_LABEL[a.status]||'k vyřízení'}</b>${queued?' · EET ve frontě (ještě neodesláno, měnit jde)':''}.<br>
   Měnit jde všechno, co ještě nebylo odesláno do EET.</p>
-  <label>Služba</label><select id="chService" onchange="document.getElementById('chPrice').value=this.selectedOptions[0].dataset.price">${svcOptions(service)}</select>
+  <label>Služba</label>${svcPickerHtml('chService',service,'chPrice')}
   <label>Cena (Kč)</label><input id="chPrice" type="number" inputmode="decimal" min="0" step="1" value="${price}">
   <label>Způsob platby (pro zápis do deníku)</label>${methodSeg('chMethod',method)}
   <label>Poznámka (nepovinná)</label><input id="chNote" placeholder="jen když chcete" value="${esc(note)}">
@@ -649,14 +761,17 @@ function exportCsv(){
 
 /* ---------- Ceník ---------- */
 function renderCenik(){
+  const list=[...S.services].sort((a,b)=>(b.fav?1:0)-(a.fav?1:0)||a.name.localeCompare(b.name,'cs'));
   $('#view').innerHTML=`<h2>Ceník služeb</h2>
-  ${S.services.map(s=>`<div class="card"><div class="row"><div class="grow name">${esc(s.name)}</div>
-    <div class="price">${kc(s.price)}</div></div>
+  ${list.map(s=>`<div class="card"><div class="row"><div class="grow name">${esc(s.name)}</div>
+    <div class="price">${kc(s.price)}</div>
+    <button type="button" class="starBtn ${s.fav?'on':''}" style="border-left:0;flex:0 0 48px" aria-label="${s.fav?'Odebrat z oblíbených':'Přidat do oblíbených'}: ${esc(s.name)}" onclick="toggleFav('${s.id}')">${s.fav?'★':'☆'}</button></div>
     <div class="btnrow"><button class="btn ghost small" onclick="serviceForm('${s.id}')">Upravit</button>
     <button class="btn ghost small" onclick="delService('${s.id}')">Smazat</button></div></div>`).join('')}
   <div class="btnrow"><button class="btn primary" onclick="serviceForm()">+ Přidat službu</button>
   <button class="btn" onclick="importForm()">📥 Import ceníku</button></div>
-  <p class="small">Ceník si upravte podle svého – změny se projeví u nových objednávek.</p>`;
+  <p class="small">Hvězdičkou si označte oblíbené služby – při výběru služby budou nahoře,
+  spolu s těmi nejčastěji používanými. Ceník si upravte podle svého, změny se projeví u nových objednávek.</p>`;
 }
 function serviceForm(id){
   const s=id?S.services.find(x=>x.id===id):null;
@@ -670,7 +785,7 @@ async function saveService(id){
   const name=$('#svName').value.trim();if(!name){toast('Vyplňte název služby');return}
   const price=Math.max(0,parseFloat($('#svPrice').value)||0);
   if(id)Object.assign(S.services.find(x=>x.id===id),{name,price});
-  else S.services.push({id:uid(),name,price});
+  else S.services.push({id:uid(),name,price,fav:false,uses:0});
   await saveState();closeSheet();render();
 }
 async function delService(id){S.services=S.services.filter(s=>s.id!==id);await saveState();render()}
@@ -882,7 +997,11 @@ async function importSave(){
     const name=document.getElementById('impName'+i).value.trim();
     const price=Math.max(0,parseFloat(document.getElementById('impPrice'+i).value)||0);
     if(!name||!(price>0))return;
-    chosen.push({id:uid(),name:it.from&&!/\(od\)$/i.test(name)?name+' (od)':name,price});
+    const fullName=it.from&&!/\(od\)$/i.test(name)?name+' (od)':name;
+    const base=n=>normTxt(n).replace(/\s*\(od\)$/,'');
+    const old=S.services.find(x=>base(x.name)===base(fullName));
+    chosen.push({id:uid(),name:fullName,price,fav:!!(old&&old.fav),
+      uses:old?(old.uses||0):0,lastUsed:old?old.lastUsed:undefined});
   });
   if(!chosen.length){toast('Není vybraná žádná platná položka');return}
   const mode=document.querySelector('#impMode button.on').dataset.m;
