@@ -104,7 +104,7 @@ h2.doneHead{color:var(--muted);font-size:16.5px;margin-top:24px}
 </style>
 </head>
 <body>
-<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">Deník a EET · pilotní verze 0.6.0</div></header>
+<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">Deník a EET · pilotní verze 0.7.0</div></header>
 <div id="prodBanner">⚠️ OSTRÝ REŽIM EET – tržby se evidují doopravdy</div>
 <div id="updateBar"><span>✨ Nová verze aplikace je připravená.</span><button class="btn small" id="updateBtn">Aktualizovat</button></div>
 <main id="view"></main>
@@ -124,7 +124,7 @@ h2.doneHead{color:var(--muted);font-size:16.5px;margin-top:24px}
 //# sourceMappingURL=forge.min.js.map</script>
 <script>
 'use strict';
-const APP_VERSION='0.6.0';
+const APP_VERSION='0.7.0';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
@@ -170,8 +170,8 @@ function seedState(){
       appt(tm,'16:00','Ukázková Eva K.','+420 777 000 555',services[4],''),
     ],
     diary:[],audit:[],eetQueue:[],seq:0,lastBackup:null,
-    google:{enabled:false,salt:null,driveFileId:null,lastDriveBackup:null,needsLogin:false,sheetId:null,sheetUrl:null,lastSheetExport:null},
-    settings:{businessName:'Perfect studio Eva',eetEnv:'playground',unitId:'',pokladnaId:'POKL1',cert:null,eetVerified:false,countStatOther:true,countNoShow:false}};
+    google:{enabled:false,salt:null,driveFileId:null,lastDriveBackup:null,needsLogin:false,sheetId:null,sheetUrl:null,lastSheetExport:null,csvDriveFileId:null,lastCsvDriveExport:null},
+    settings:{businessName:'Perfect studio Eva',eetEnv:'playground',unitId:'',pokladnaId:'POKL1',cert:null,eetVerified:false,countStatOther:true,countNoShow:false,exportTarget:null,csvFileName:null,csvDriveAuto:false}};
 }
 async function loadState(){S=await idbGet('kv','state');if(!S){S=seedState();await saveState()}else if(migrateState())await saveState()}
 /* 0.3.0: deník = jen proběhlé a potvrzené (zaplacené, EET). Nedopadlé objednávky
@@ -179,7 +179,12 @@ async function loadState(){S=await idbGet('kv','state');if(!S){S=seedState();awa
    služby, bez povinného důvodu. Migrace nic nemaže, je idempotentní. */
 function migrateState(){
   let changed=false;
-  if(!S.google){S.google={enabled:false,salt:null,driveFileId:null,lastDriveBackup:null,needsLogin:false,sheetId:null,sheetUrl:null,lastSheetExport:null};changed=true}
+  if(!S.google){S.google={enabled:false,salt:null,driveFileId:null,lastDriveBackup:null,needsLogin:false,sheetId:null,sheetUrl:null,lastSheetExport:null,csvDriveFileId:null,lastCsvDriveExport:null};changed=true}
+  if(S.google.csvDriveFileId===undefined){S.google.csvDriveFileId=null;changed=true}
+  if(S.google.lastCsvDriveExport===undefined){S.google.lastCsvDriveExport=null;changed=true}
+  if(S.settings.exportTarget===undefined){S.settings.exportTarget=null;changed=true}
+  if(S.settings.csvFileName===undefined){S.settings.csvFileName=null;changed=true}
+  if(S.settings.csvDriveAuto===undefined){S.settings.csvDriveAuto=false;changed=true}
   (S.diary||[]).forEach(d=>{if(d.note===undefined){d.note='';changed=true}
     const ed=entryDay(d);if(d.day!==ed){d.day=ed;changed=true}});
   (S.eetQueue||[]).forEach(q=>{if(q.sending){delete q.sending;changed=true}});
@@ -726,10 +731,10 @@ function renderDenik(){
   <p class="meta">V deníku jsou jen služby, které proběhly a byly zaplacené. Statistika ukazuje neproběhlé
   a nezaplacené objednávky za cenu služby – do daní ani do EET nepatří. Nedostavené klientky se do celku
   ve výchozím stavu nepočítají, jsou vidět zvlášť.</p>
-  <div class="btnrow"><button class="btn" onclick="exportCsv()">⬇️ Export deníku a statistiky (CSV)</button>
-  <button class="btn" onclick="exportSheets()">📗 Exportovat deník do Google tabulky</button></div>
+  ${exportButtonsHtml()}
   ${S.google&&S.google.sheetUrl?`<p class="meta">Google tabulka: <a href="${esc(S.google.sheetUrl)}" target="_blank" rel="noopener">otevřít tabulku</a>${S.google.lastSheetExport?' · poslední export '+new Date(S.google.lastSheetExport).toLocaleString('cs-CZ'):''}</p>`:''}
-  <p class="small">Google tabulka je nešifrovaný přehled pro vás a účetní, ne záloha – záloha je šifrovaná na Drive (Nastavení).</p>
+  ${S.google&&S.google.lastCsvDriveExport?`<p class="meta">CSV na Google Drive (denik.csv) · poslední export ${new Date(S.google.lastCsvDriveExport).toLocaleString('cs-CZ')}</p>`:''}
+  <p class="small">Google tabulka i CSV na Drive jsou nešifrované přehledy pro vás a účetní, ne záloha – záloha je šifrovaná na Drive (Nastavení).</p>
   <h2>💰 Deník</h2>`;
   h+=inD.length?inD.map(diaryCard).join(''):'<div class="empty">V tomto období zatím žádná zaplacená služba.</div>';
   h+='<h2>📊 Statistika – jiné</h2>';
@@ -747,16 +752,119 @@ function download(name,content,type='text/plain'){
   a.download=name;document.body.appendChild(a);a.click();
   setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);
 }
-function exportCsv(){
-  const[from,to]=periodRange();
+/* ---------- Export: zapamatovaný cíl (0.7.0) ----------
+   Cíle: csv-file (soubor v telefonu, zvolené období), sheets (Google tabulka,
+   celý deník), csv-drive (viditelný denik.csv na Drive, celý deník).
+   Poslední použitý cíl se pamatuje v nastavení (přežije reload i zálohu)
+   a nabízí se jako hlavní tlačítko „Exportovat jako minule“. */
+const EXPORT_TARGETS={
+  'csv-file':{icon:'⬇️',label:'CSV soubor do telefonu'},
+  'sheets':{icon:'📗',label:'Google tabulka'},
+  'csv-drive':{icon:'☁️',label:'CSV na Google Drive (denik.csv)'},
+};
+function exportTargetLabel(t){
+  if(t==='csv-file'&&S.settings.csvFileName)return 'CSV do souboru '+S.settings.csvFileName;
+  return EXPORT_TARGETS[t]?EXPORT_TARGETS[t].label:t;
+}
+function exportButtonsHtml(){
+  const last=['csv-file','sheets','csv-drive'].includes(S.settings.exportTarget)?S.settings.exportTarget:null;
+  const btn=(t,primary,label)=>`<button class="btn${primary?' primary':''}" onclick="exportTo('${t}')">${label}</button>`;
+  let h='<div class="btnrow" style="flex-direction:column">';
+  if(last){
+    h+=btn(last,true,`📤 Exportovat jako minule: ${esc(exportTargetLabel(last))}`);
+    h+='<div class="btnrow" style="margin:0">'+Object.keys(EXPORT_TARGETS).filter(t=>t!==last)
+      .map(t=>btn(t,false,EXPORT_TARGETS[t].icon+' '+EXPORT_TARGETS[t].label)).join('')+'</div>';
+  }else{
+    h+=Object.keys(EXPORT_TARGETS).map((t,i)=>btn(t,i===0,EXPORT_TARGETS[t].icon+' Export: '+EXPORT_TARGETS[t].label)).join('');
+  }
+  h+='</div>';
+  if(S.settings.csvFileName&&fsSaveSupported())
+    h+=`<p class="meta">CSV se ukládá do souboru <b>${esc(S.settings.csvFileName)}</b> v telefonu.
+      <button class="btn ghost small" onclick="chooseOtherCsvFile()">Vybrat jiný soubor</button></p>`;
+  return h;
+}
+async function rememberExportTarget(t){
+  S.settings.exportTarget=t;audit('export-cil',t);await saveStateQuiet();
+}
+async function exportTo(t){
+  if(t==='csv-file')return exportCsvFile();
+  if(t==='sheets')return exportSheets();
+  if(t==='csv-drive')return exportCsvDrive({manual:true,remember:true});
+}
+function csvRows(items){
   const rows=[['datum','cas','klientka','sluzba','castka_kc','platba','zarazeni','podskupina','poznamka','eet_pok']];
-  S.diary.filter(d=>inPeriod(d,from,to)).sort((x,y)=>x.at.localeCompare(y.at)).forEach(d=>{
+  items.forEach(d=>{
     const dt=new Date(d.at);
     rows.push([entryDay(d),pad(dt.getHours())+':'+pad(dt.getMinutes()),d.name,d.service,
       d.amount.toFixed(2).replace('.',','),METHOD_LABEL[d.method]||'',d.inDiary?'denik':'statistika',statGroup(d)==='nedostavila'?'nedostavila se':statGroup(d)==='jine'?'jine':'denik',
       d.note||REASON_LABEL[d.reason]||'',d.eet?.pok||''])});
-  download('denik-'+from+'_'+to+'.csv','\ufeff'+rows.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(';')).join('\r\n'),'text/csv;charset=utf-8');
+  return rows;
+}
+const csvText=items=>'\ufeff'+csvRows(items).map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(';')).join('\r\n');
+function periodCsv(){
+  const[from,to]=periodRange();
+  return{name:'denik-'+from+'_'+to+'.csv',
+    text:csvText(S.diary.filter(d=>inPeriod(d,from,to)).sort((x,y)=>x.at.localeCompare(y.at)))};
+}
+const fullCsv=()=>csvText([...S.diary].sort((x,y)=>x.at.localeCompare(y.at)));
+
+/* --- CSV do souboru v telefonu: stejný soubor přes File System Access,
+       kde to prohlížeč umí; jinak klasické stažení bez chybových hlášek --- */
+const fsSaveSupported=()=>typeof window.showSaveFilePicker==='function';
+async function writeCsvHandle(handle,text){
+  if(handle.queryPermission){
+    let perm=await handle.queryPermission({mode:'readwrite'});
+    if(perm!=='granted'&&handle.requestPermission)perm=await handle.requestPermission({mode:'readwrite'});
+    if(perm!=='granted')throw new Error('bez oprávnění k souboru');
+  }
+  const w=await handle.createWritable();
+  await w.write(new Blob([text],{type:'text/csv;charset=utf-8'}));
+  await w.close();
+}
+async function pickCsvHandle(suggestedName){
+  const handle=await window.showSaveFilePicker({suggestedName,
+    types:[{description:'CSV soubor',accept:{'text/csv':['.csv']}}]});
+  await idbPut('kv','csvFileHandle',handle);
+  S.settings.csvFileName=handle.name||suggestedName;
+  return handle;
+}
+async function exportCsvFile(){
+  const{name,text}=periodCsv();
+  if(fsSaveSupported()){
+    try{
+      let handle=await idbGet('kv','csvFileHandle').catch(()=>null);
+      if(handle&&typeof handle.createWritable==='function'){
+        try{await writeCsvHandle(handle,text)}
+        catch(e){ // oprávnění/soubor už neplatí – necháme vybrat znovu
+          handle=await pickCsvHandle(name);await writeCsvHandle(handle,text);
+        }
+      }else{
+        handle=await pickCsvHandle(name);await writeCsvHandle(handle,text);
+      }
+      await rememberExportTarget('csv-file');render();
+      toast('CSV uloženo do souboru '+S.settings.csvFileName+' ✓',4500);
+      return;
+    }catch(e){
+      if(e&&e.name==='AbortError'){toast('Export zrušen');return}
+      console.error(e); // spadneme na klasické stažení níže
+    }
+  }
+  download(name,text,'text/csv;charset=utf-8');
+  await rememberExportTarget('csv-file');render();
   toast('CSV staženo');
+}
+async function chooseOtherCsvFile(){
+  if(!fsSaveSupported())return;
+  const{name,text}=periodCsv();
+  try{
+    const handle=await pickCsvHandle(name);
+    await writeCsvHandle(handle,text);
+    await rememberExportTarget('csv-file');render();
+    toast('CSV uloženo do souboru '+S.settings.csvFileName+' ✓',4500);
+  }catch(e){
+    if(e&&e.name==='AbortError'){toast('Výběr souboru zrušen');return}
+    console.error(e);toast('Soubor se nepodařilo uložit: '+e.message,5000);
+  }
 }
 
 /* ---------- Ceník ---------- */
@@ -1348,11 +1456,28 @@ const DRIVE_BACKUP_NAME='objednavky-zaloha.json';
 let gToken=null,gTokenExp=0,gTokenClient=null,gTokenWait=null,gisLoading=null;
 let driveTimer=null,driveBusy=false,drivePending=false;
 
+function csvAutoToggleHtml(){
+  return `<label style="display:flex;gap:8px;align-items:flex-start;margin:10px 0 2px;font-size:15px">
+    <input type="checkbox" id="csvDriveAuto" ${S.settings.csvDriveAuto?'checked':''}
+      onchange="toggleCsvDriveAuto(this.checked)" style="margin-top:3px">
+    <span>Aktualizovat CSV na Drive při záloze<br>
+    <span class="small">Viditelný soubor denik.csv na vašem Drive se při každé záloze přepíše
+    aktuálním deníkem. CSV není šifrované – kdo se dostane k vašemu Drive, přečte ho.</span></span></label>`;
+}
+async function toggleCsvDriveAuto(checked){
+  S.settings.csvDriveAuto=checked;audit('csv-drive-auto',checked?'zapnuto':'vypnuto');
+  await saveState();render();
+  if(checked){
+    if(!GOOGLE_CLIENT_ID)toast('CSV na Drive začne fungovat po propojení s Googlem',4500);
+    else if(S.google.enabled){toast('CSV na Drive se aktualizuje se zálohou');scheduleDriveBackup(500)}
+    else toast('Nejdřív zapněte zálohu na Google Drive',4500);
+  }
+}
 function googleCardHtml(){
   const g=S.google||{};
   if(!GOOGLE_CLIENT_ID)return `<p>☁️ Záloha na Google Drive a export do Google tabulky zatím nejsou nastavené –
     chybí propojení s Googlem (client ID). Aplikace funguje normálně dál, zálohu zatím dělejte
-    šifrovaným souborem níže.</p>`;
+    šifrovaným souborem níže.</p>${csvAutoToggleHtml()}`;
   if(!g.enabled)return `<p>☁️ <b>Automatická šifrovaná záloha</b> na váš Google Drive – do skryté složky
     aplikace, kam vidí jen ona. Záloha je šifrovaná vaším heslem, Google ji přečíst neumí.
     Certifikát EET se nezálohuje.</p>
@@ -1362,6 +1487,7 @@ function googleCardHtml(){
       <button class="btn" onclick="exportSheets()">📗 Exportovat deník do Google tabulky</button>
     </div>
     <p class="small">Google tabulka je nešifrovaný přehled, ne záloha.</p>
+    ${csvAutoToggleHtml()}
     ${g.sheetUrl?`<p class="meta">Tabulka: <a href="${esc(g.sheetUrl)}" target="_blank" rel="noopener">otevřít tabulku</a></p>`:''}`;
   const last=g.lastDriveBackup?new Date(g.lastDriveBackup):null;
   const lastTxt=last?(dayKey(last)===todayKey()?'dnes '+pad(last.getHours())+':'+pad(last.getMinutes())
@@ -1376,6 +1502,8 @@ function googleCardHtml(){
     </div>
     <p class="small">Záloha běží sama po změně dat a při otevření aplikace, šifrovaná vaším heslem.
     Google tabulka je nešifrovaný přehled, ne záloha.</p>
+    ${csvAutoToggleHtml()}
+    ${g.lastCsvDriveExport?`<p class="meta">CSV na Drive (denik.csv) · poslední aktualizace ${new Date(g.lastCsvDriveExport).toLocaleString('cs-CZ')}</p>`:''}
     ${g.sheetUrl?`<p class="meta">Tabulka: <a href="${esc(g.sheetUrl)}" target="_blank" rel="noopener">otevřít tabulku</a>${g.lastSheetExport?' · poslední export '+new Date(g.lastSheetExport).toLocaleString('cs-CZ'):''}</p>`:''}`;
 }
 function refreshGoogleCard(){const el=$('#googleCard');if(el)el.innerHTML=googleCardHtml();
@@ -1502,7 +1630,11 @@ async function driveBackupNow(manual){
     S.google.driveFileId=fileId;S.google.lastDriveBackup=exportedAt;S.google.needsLogin=false;
     S.lastBackup=exportedAt;
     await saveStateQuiet();refreshGoogleCard();
-    if(manual)toast('Záloha na Google Drive hotová ✓');
+    if(S.settings.csvDriveAuto){
+      const okCsv=await exportCsvDrive({manual,auto:true});
+      if(manual&&!okCsv)toast('Záloha hotová, ale CSV na Drive se nepodařilo aktualizovat',5500);
+      else if(manual)toast('Záloha i CSV na Google Drive hotové ✓');
+    }else if(manual)toast('Záloha na Google Drive hotová ✓');
   }catch(e){
     console.error(e);
     S.google.needsLogin=true;await saveStateQuiet();refreshGoogleCard();
@@ -1614,10 +1746,60 @@ async function exportSheets(){
       await write(id);
     }
     S.google.sheetId=id;S.google.sheetUrl=url;S.google.lastSheetExport=new Date().toISOString();
-    audit('export-sheets',id);await saveStateQuiet();render();
+    audit('export-sheets',id);await rememberExportTarget('sheets');render();
     toast('Deník exportován do Google tabulky ✓',4500);
   }catch(e){
     console.error(e);toast('Export se nepovedl: '+e.message,6000);
+  }
+}
+
+/* --- export CSV na Google Drive: viditelný denik.csv přes drive.file,
+       další export aktualizuje tentýž soubor --- */
+const DRIVE_CSV_NAME='denik.csv';
+async function exportCsvDrive({manual=false,remember=false,auto=false}={}){
+  if(!GOOGLE_CLIENT_ID){
+    if(manual)toast('Propojení s Googlem zatím není nastavené',4500);
+    return false;
+  }
+  if(manual&&!auto)toast('Exportuji CSV na Google Drive…');
+  try{
+    const text=fullCsv();
+    let fileId=S.google.csvDriveFileId;
+    const upload=async(id)=>{
+      const r=await googleFetch(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`,
+        {method:'PATCH',headers:{'Content-Type':'text/csv;charset=utf-8'},body:text},manual);
+      if(r.status===404)return false;
+      if(!r.ok)throw new Error('Nahrání CSV se nepovedlo ('+r.status+')');
+      return true;
+    };
+    if(fileId&&!(await upload(fileId)))fileId=null; // soubor mezitím zmizel
+    if(!fileId){
+      const q=encodeURIComponent(`name='${DRIVE_CSV_NAME}' and trashed=false`);
+      const list=await googleJson(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime)`,{},manual);
+      const found=list.files&&list.files[0]&&list.files[0].id;
+      if(found&&(await upload(found)))fileId=found;
+    }
+    if(!fileId){
+      const boundary='objednavky-'+uid();
+      const body=`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`+
+        JSON.stringify({name:DRIVE_CSV_NAME,mimeType:'text/csv'})+
+        `\r\n--${boundary}\r\nContent-Type: text/csv;charset=utf-8\r\n\r\n${text}\r\n--${boundary}--`;
+      const created=await googleJson('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
+        {method:'POST',headers:{'Content-Type':`multipart/related; boundary=${boundary}`},body},manual);
+      fileId=created.id;
+    }
+    S.google.csvDriveFileId=fileId;
+    S.google.lastCsvDriveExport=new Date().toISOString();
+    audit(auto?'export-csv-drive-auto':'export-csv-drive',fileId);
+    if(remember)S.settings.exportTarget='csv-drive';
+    await saveStateQuiet();
+    if(manual&&!auto){render();toast('CSV exportováno na Google Drive (denik.csv) ✓',4500)}
+    else refreshGoogleCard();
+    return true;
+  }catch(e){
+    console.error(e);
+    if(manual&&!auto)toast('Export CSV na Drive se nepovedl: '+e.message,6000);
+    return false;
   }
 }
 
