@@ -148,7 +148,7 @@ function seedState(){
     ],
     diary:[],audit:[],eetQueue:[],seq:0,lastBackup:null,
     google:{enabled:false,salt:null,driveFileId:null,lastDriveBackup:null,needsLogin:false,sheetId:null,sheetUrl:null,lastSheetExport:null},
-    settings:{businessName:'Perfect studio Eva',eetEnv:'playground',unitId:'',pokladnaId:'POKL1',cert:null,eetVerified:false}};
+    settings:{businessName:'Perfect studio Eva',eetEnv:'playground',unitId:'',pokladnaId:'POKL1',cert:null,eetVerified:false,countStatOther:true,countNoShow:false}};
 }
 async function loadState(){S=await idbGet('kv','state');if(!S){S=seedState();await saveState()}else if(migrateState())await saveState()}
 /* 0.3.0: deník = jen proběhlé a potvrzené (zaplacené, EET). Nedopadlé objednávky
@@ -159,11 +159,15 @@ function migrateState(){
   if(!S.google){S.google={enabled:false,salt:null,driveFileId:null,lastDriveBackup:null,needsLogin:false,sheetId:null,sheetUrl:null,lastSheetExport:null};changed=true}
   (S.diary||[]).forEach(d=>{if(d.note===undefined){d.note='';changed=true}});
   (S.eetQueue||[]).forEach(q=>{if(q.sending){delete q.sending;changed=true}});
+  if(S.settings.countStatOther===undefined){S.settings.countStatOther=true;changed=true}
+  if(S.settings.countNoShow===undefined){S.settings.countNoShow=false;changed=true}
+  (S.diary||[]).forEach(d=>{if(!d.outcome){const a=(S.appointments||[]).find(x=>x.id===d.apptId);
+    d.outcome=d.inDiary?'zaplaceno':(a&&['zruseno','nedostavila','statistika'].includes(a.status)?a.status:'statistika');changed=true}});
   (S.appointments||[]).forEach(a=>{
     if(['nezapsano','zruseno','nedostavila'].includes(a.status)&&!S.diary.some(d=>d.apptId===a.id)){
       S.diary.push({id:uid(),apptId:a.id,day:a.day,at:a.day+'T'+(a.time||'10:00')+':00',
         name:a.name,service:a.service,amount:a.price,method:'',inDiary:false,
-        reason:a.reason||'',note:'',eet:null});
+        reason:a.reason||'',note:'',outcome:a.status,eet:null});
       changed=true;
     }
   });
@@ -363,8 +367,8 @@ async function applyDiary(){
   a.service=p.service;a.price=p.price;a.method=p.method;a.status='zaplaceno';
   if(!wasDiary)a.paidAt=new Date().toISOString();
   if(!entry){entry={id:uid(),apptId:a.id,day:todayKey(),at:a.paidAt,name:a.name,service:p.service,
-    amount:p.price,method:p.method,inDiary:true,reason:'',note:p.note||'',eet:null};S.diary.push(entry)}
-  else{entry.service=p.service;entry.amount=p.price;entry.method=p.method;entry.inDiary=true;entry.reason='';
+    amount:p.price,method:p.method,inDiary:true,reason:'',note:p.note||'',outcome:'zaplaceno',eet:null};S.diary.push(entry)}
+  else{entry.service=p.service;entry.amount=p.price;entry.method=p.method;entry.inDiary=true;entry.reason='';entry.outcome='zaplaceno';
     if(p.note!==undefined)entry.note=p.note;
     if(!wasDiary){entry.day=todayKey();entry.at=a.paidAt}}
   audit(oldStatus==='objednano'?'zaplaceno':'zmena-vyrizeni',
@@ -423,9 +427,9 @@ async function applyOutcome(a,status,{service,price,note}){
   }else{
     if(!entry){entry={id:uid(),apptId:a.id,day:status==='statistika'?todayKey():a.day,
       at:status==='statistika'?new Date().toISOString():a.day+'T'+(a.time||'10:00')+':00',
-      name:a.name,service,amount:price,method:'',inDiary:false,reason:'',note:note||'',eet:null};
+      name:a.name,service,amount:price,method:'',inDiary:false,reason:'',note:note||'',outcome:status,eet:null};
       S.diary.push(entry)}
-    else{entry.service=service;entry.amount=price;entry.method='';entry.inDiary=false;
+    else{entry.service=service;entry.amount=price;entry.method='';entry.inDiary=false;entry.outcome=status;
       if(note!==undefined)entry.note=note}
     syncQueue(entry);
   }
@@ -559,10 +563,13 @@ function periodRange(){
   return[t.slice(0,4)+'-01-01',t.slice(0,4)+'-12-31'];
 }
 const REASON_LABEL={neplaceno:'neplaceno',zdarma:'zdarma',oprava:'oprava'};
+/* Podskupiny statistiky: „nedostavila se“ zvlášť, ostatní nedopadlé = „jiné“. */
+const statGroup=d=>d.inDiary?'denik':(d.outcome==='nedostavila'?'nedostavila':'jine');
+const GROUP_LABEL={denik:'deník',jine:'statistika – jiné',nedostavila:'nedostavila se'};
 function diaryCard(d){
   return `<div class="card ${d.inDiary?'':'done'}">
     <div class="row"><div class="grow"><div class="name">${esc(d.name)}
-      ${d.inDiary?'<span class="badge ok">deník</span>':'<span class="badge">statistika</span>'}
+      ${d.inDiary?'<span class="badge ok">deník</span>':statGroup(d)==='nedostavila'?'<span class="badge bad">nedostavila se</span>':'<span class="badge">statistika – jiné</span>'}
       ${d.eet&&d.eet.pok?'<span class="badge ok">EET ✓</span>':''}${d.eet&&d.eet.queued?'<span class="badge due">EET ve frontě</span>':''}</div>
     <div class="meta">${new Date(d.at).toLocaleString('cs-CZ')} · ${esc(d.service)}${d.method?' · '+(METHOD_LABEL[d.method]||d.method):''}${d.note?' · '+esc(d.note):''}</div></div>
     <div class="price">${kc(d.amount)}</div></div>
@@ -573,27 +580,43 @@ function diaryCard(d){
 function renderDenik(){
   const[from,to]=periodRange();
   const items=S.diary.filter(d=>d.day>=from&&d.day<=to).sort((x,y)=>y.at.localeCompare(x.at));
-  const inD=items.filter(d=>d.inDiary),outD=items.filter(d=>!d.inDiary);
+  const inD=items.filter(d=>d.inDiary);
+  const other=items.filter(d=>statGroup(d)==='jine');
+  const noShow=items.filter(d=>statGroup(d)==='nedostavila');
   const sum=a=>a.reduce((s,d)=>s+d.amount,0);
+  const countOther=S.settings.countStatOther!==false,countNoShow=!!S.settings.countNoShow;
+  const total=sum(inD)+(countOther?sum(other):0)+(countNoShow?sum(noShow):0);
+  const totalParts=['deník',countOther?'statistika – jiné':null,countNoShow?'nedostavila se':null].filter(Boolean).join(' + ');
   let h=`<div class="seg">${[['den','Den'],['tyden','Týden'],['mesic','Měsíc'],['rok','Rok']]
     .map(([k,l])=>`<button class="${period===k?'on':''}" onclick="period='${k}';render()">${l}</button>`).join('')}</div>
   <div class="card">
     <div class="sum total"><span>💰 Deník (potvrzené zaplacené)</span><b>${kc(sum(inD))}</b></div>
-    <div class="sum"><span>📊 Statistika (nedopadlé, bez EET)</span><b>${kc(sum(outD))}</b></div>
-    <div class="sum total"><span>Celkem s nimi</span><b>${kc(sum(items))}</b></div>
+    <div class="sum"><span>📊 Statistika – jiné (zrušeno, nedopadlo)</span><b>${kc(sum(other))}</b></div>
+    <label style="display:flex;gap:8px;align-items:center;margin:2px 0 8px;font-size:15px">
+      <input type="checkbox" id="countOther" ${countOther?'checked':''} onchange="toggleCount('countStatOther',this.checked)"> Započítat statistiku – jiné do celkem</label>
+    <div class="sum"><span>🚪 Nedostavila se (zvlášť)</span><b>${kc(sum(noShow))}</b></div>
+    <label style="display:flex;gap:8px;align-items:center;margin:2px 0 8px;font-size:15px">
+      <input type="checkbox" id="countNoShow" ${countNoShow?'checked':''} onchange="toggleCount('countNoShow',this.checked)"> Započítat nedostavené do celkem</label>
+    <div class="sum total"><span>Celkem (${totalParts})</span><b>${kc(total)}</b></div>
   </div>
   <p class="meta">V deníku jsou jen služby, které proběhly a byly zaplacené. Statistika ukazuje neproběhlé
-  a nezaplacené objednávky za cenu služby – do daní ani do EET nepatří, slouží jen pro přehled,
-  kolik by tržby dělaly i s nimi.</p>
+  a nezaplacené objednávky za cenu služby – do daní ani do EET nepatří. Nedostavené klientky se do celku
+  ve výchozím stavu nepočítají, jsou vidět zvlášť.</p>
   <div class="btnrow"><button class="btn" onclick="exportCsv()">⬇️ Export deníku a statistiky (CSV)</button>
   <button class="btn" onclick="exportSheets()">📗 Exportovat deník do Google tabulky</button></div>
   ${S.google&&S.google.sheetUrl?`<p class="meta">Google tabulka: <a href="${esc(S.google.sheetUrl)}" target="_blank" rel="noopener">otevřít tabulku</a>${S.google.lastSheetExport?' · poslední export '+new Date(S.google.lastSheetExport).toLocaleString('cs-CZ'):''}</p>`:''}
   <p class="small">Google tabulka je nešifrovaný přehled pro vás a účetní, ne záloha – záloha je šifrovaná na Drive (Nastavení).</p>
   <h2>💰 Deník</h2>`;
   h+=inD.length?inD.map(diaryCard).join(''):'<div class="empty">V tomto období zatím žádná zaplacená služba.</div>';
-  h+='<h2>📊 Statistika</h2>';
-  h+=outD.length?outD.map(diaryCard).join(''):'<div class="empty">V tomto období žádná nedopadlá objednávka.</div>';
+  h+='<h2>📊 Statistika – jiné</h2>';
+  h+=other.length?other.map(diaryCard).join(''):'<div class="empty">V tomto období žádná jiná nedopadlá objednávka.</div>';
+  h+='<h2>🚪 Nedostavila se</h2>';
+  h+=noShow.length?noShow.map(diaryCard).join(''):'<div class="empty">V tomto období se všechny klientky dostavily.</div>';
   $('#view').innerHTML=h;
+}
+async function toggleCount(key,checked){
+  S.settings[key]=checked;audit('soucty-zapocitani',key+'='+(checked?'ano':'ne'));
+  await saveState();render();
 }
 function download(name,content,type='text/plain'){
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));
@@ -602,11 +625,11 @@ function download(name,content,type='text/plain'){
 }
 function exportCsv(){
   const[from,to]=periodRange();
-  const rows=[['datum','cas','klientka','sluzba','castka_kc','platba','zarazeni','poznamka','eet_pok']];
+  const rows=[['datum','cas','klientka','sluzba','castka_kc','platba','zarazeni','podskupina','poznamka','eet_pok']];
   S.diary.filter(d=>d.day>=from&&d.day<=to).sort((x,y)=>x.at.localeCompare(y.at)).forEach(d=>{
     const dt=new Date(d.at);
     rows.push([d.day,pad(dt.getHours())+':'+pad(dt.getMinutes()),d.name,d.service,
-      d.amount.toFixed(2).replace('.',','),METHOD_LABEL[d.method]||'',d.inDiary?'denik':'statistika',
+      d.amount.toFixed(2).replace('.',','),METHOD_LABEL[d.method]||'',d.inDiary?'denik':'statistika',statGroup(d)==='nedostavila'?'nedostavila se':statGroup(d)==='jine'?'jine':'denik',
       d.note||REASON_LABEL[d.reason]||'',d.eet?.pok||''])});
   download('denik-'+from+'_'+to+'.csv','\ufeff'+rows.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(';')).join('\r\n'),'text/csv;charset=utf-8');
   toast('CSV staženo');
@@ -1425,11 +1448,11 @@ async function driveRestoreApply(){
 
 /* --- export do Google Sheets --- */
 function sheetRows(inDiary){
-  const rows=[['datum','čas','klientka','služba','částka (Kč)','platba','EET POK','poznámka']];
+  const rows=[['datum','čas','klientka','služba','částka (Kč)','platba','podskupina','EET POK','poznámka']];
   S.diary.filter(d=>d.inDiary===inDiary).sort((x,y)=>x.at.localeCompare(y.at)).forEach(d=>{
     const dt=new Date(d.at);
     rows.push([d.day,pad(dt.getHours())+':'+pad(dt.getMinutes()),d.name,d.service,d.amount,
-      METHOD_LABEL[d.method]||'',d.eet?.pok||'',d.note||''])});
+      METHOD_LABEL[d.method]||'',GROUP_LABEL[statGroup(d)],d.eet?.pok||'',d.note||''])});
   return rows;
 }
 async function exportSheets(){
