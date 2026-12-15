@@ -74,6 +74,11 @@ input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;accent-color:var(--acc
 .impRow{display:flex;gap:8px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px;margin:0 0 8px}
 .impRow input[type=text]{flex:1;min-width:0;padding:10px}
 .impRow input[type=number]{width:104px;flex:0 0 auto;padding:10px}
+.bigAmount{font-size:42px;font-weight:800;text-align:center;margin:6px 0;color:var(--accent2)}
+.confirmCard{background:#fff;border:2px solid var(--warn);border-radius:var(--radius);padding:16px;margin:12px 0;text-align:center}
+.btn.confirmEet{flex:none;width:74%;margin-left:auto;font-size:18px;padding:16px}
+.btn.backSafe{flex:none;width:74%;margin-left:auto}
+.lockbox{background:#efe4da;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:12px 0}
 .errbox{background:#f7e3e0;border:1px solid var(--bad);border-radius:12px;padding:12px 14px;margin:12px 0}
 .warnbox{background:var(--warnbg);border:1px solid var(--warn);border-radius:12px;padding:12px 14px;margin:12px 0}
 @media print{body>*{display:none}#printArea{display:block!important}}
@@ -81,7 +86,7 @@ input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;accent-color:var(--acc
 </style>
 </head>
 <body>
-<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">Deník a EET · pilotní verze 0.4.0</div></header>
+<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">Deník a EET · pilotní verze 0.5.0</div></header>
 <div id="prodBanner">⚠️ OSTRÝ REŽIM EET – tržby se evidují doopravdy</div>
 <div id="updateBar"><span>✨ Nová verze aplikace je připravená.</span><button class="btn small" id="updateBtn">Aktualizovat</button></div>
 <main id="view"></main>
@@ -101,7 +106,7 @@ input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;accent-color:var(--acc
 //# sourceMappingURL=forge.min.js.map</script>
 <script>
 'use strict';
-const APP_VERSION='0.4.0';
+const APP_VERSION='0.5.0';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
@@ -153,6 +158,7 @@ function migrateState(){
   let changed=false;
   if(!S.google){S.google={enabled:false,salt:null,driveFileId:null,lastDriveBackup:null,needsLogin:false,sheetId:null,sheetUrl:null,lastSheetExport:null};changed=true}
   (S.diary||[]).forEach(d=>{if(d.note===undefined){d.note='';changed=true}});
+  (S.eetQueue||[]).forEach(q=>{if(q.sending){delete q.sending;changed=true}});
   (S.appointments||[]).forEach(a=>{
     if(['nezapsano','zruseno','nedostavila'].includes(a.status)&&!S.diary.some(d=>d.apptId===a.id)){
       S.diary.push({id:uid(),apptId:a.id,day:a.day,at:a.day+'T'+(a.time||'10:00')+':00',
@@ -200,10 +206,13 @@ function apptCard(a){
       <button class="btn ok" onclick="settleForm('${a.id}')">✓ Zaplaceno – do deníku (EET)</button>
       <button class="btn" onclick="statForm('${a.id}')">Jen do statistiky (bez EET)</button>
       <button class="btn ghost" onclick="moreForm('${a.id}')">Další…</button></div>`;
-  }else if(a.status==='zaplaceno'){
+  }else{
     const d=S.diary.find(x=>x.apptId===a.id);
-    h+=`<div class="btnrow"><button class="btn ghost small" onclick="receipt('${a.id}')">🧾 Účtenka</button>
-      ${d&&d.eet&&d.eet.pok?`<span class="badge ok">EET ✓ ${esc(d.eet.pok.slice(0,13))}…</span>`:''}
+    const locked=d&&d.eet&&d.eet.pok;
+    h+=`<div class="btnrow">
+      ${a.status==='zaplaceno'?`<button class="btn ghost small" onclick="receipt('${a.id}')">🧾 Účtenka</button>`:''}
+      ${locked?`<span class="badge ok">🔒 EET odesláno</span>`
+              :`<button class="btn ghost small" onclick="changeFormAppt('${a.id}')">Změnit vyřízení</button>`}
       ${d&&d.eet&&d.eet.queued?'<span class="badge due">EET ve frontě</span>':''}</div>`;
   }
   if(a.phone)h+=`<div class="btnrow"><a class="btn ghost small" href="tel:${esc(tel)}">📞 Zavolat</a>
@@ -264,47 +273,114 @@ async function saveAppt(id){
 }
 $('#fab').addEventListener('click',()=>apptForm());
 
-/* ---------- Vyřízení ---------- */
-function settleForm(id){
-  const a=S.appointments.find(x=>x.id===id);
-  const svcOpts=S.services.map(s=>`<option value="${esc(s.name)}" data-price="${s.price}" ${a.service===s.name?'selected':''}>${esc(s.name)} – ${kc(s.price)}</option>`).join('');
-  const eetNote=S.settings.cert
-    ?`Tržba se zapíše do deníku a odešle do EET (${S.settings.eetEnv==='production'?'ostrý režim':'testovací Playground'}).`
-    :'Tržba se zapíše do deníku. EET zatím není nastavené (Nastavení → EET).';
-  openSheet(`<h2>✓ Zaplaceno – do deníku (EET)</h2><p class="meta">${esc(a.name)} · proběhlo a bylo zaplaceno.</p>
-  <label>Služba</label><select id="sService" onchange="document.getElementById('sPrice').value=this.selectedOptions[0].dataset.price">${svcOpts}</select>
-  <label>Cena (Kč)</label><input id="sPrice" type="number" inputmode="decimal" min="0" step="1" value="${a.price}">
-  <label>Jak klientka zaplatila?</label>
-  <div class="seg" id="sMethod">
-    <button data-m="hotovost" class="on">Hotovost</button><button data-m="qr">QR</button>
-    <button data-m="karta">Karta</button><button data-m="prevod">Převod</button></div>
-  <p class="meta">${eetNote}</p>
-  <div class="btnrow"><button class="btn ok" onclick="settle('${id}')">Zaplaceno – do deníku (EET)</button>
-  <button class="btn ghost" onclick="closeSheet()">Zpět</button></div>`);
-  $('#sMethod').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
-    document.querySelectorAll('#sMethod button').forEach(x=>x.classList.toggle('on',x===b))});
+/* ---------- Vyřízení (0.5.0) ----------
+   Zásada: měnit jde všechno, co ještě nebylo odesláno do EET.
+   Položka s POK je zamčená (jen poznámka a účtenka). Zápis do deníku / EET
+   nikdy neproběhne jedním klepnutím – vždy přes potvrzovací krok. */
+const diaryOf=apptId=>S.diary.find(d=>d.apptId===apptId);
+const isLocked=d=>!!(d&&d.eet&&d.eet.pok);
+const queueOf=d=>d?S.eetQueue.find(q=>q.diaryId===d.id&&q.status==='ceka'):null;
+function guardChange(a){
+  const d=diaryOf(a.id);
+  if(isLocked(d)){toast('Položka už byla odeslána do EET a je zamčená',4500);return false}
+  const q=queueOf(d);
+  if(q&&q.sending){toast('Tržba se právě odesílá do EET – zkuste to za chvíli',4500);return false}
+  return true;
 }
-async function settle(id){
+/* Fronta musí vždy nést aktuální částku; mimo deník fronta neexistuje. */
+function syncQueue(entry){
+  const q=queueOf(entry);
+  if(!entry.inDiary){if(q)S.eetQueue=S.eetQueue.filter(x=>x!==q);entry.eet=null;return}
+  if(isLocked(entry))return;
+  if(!S.settings.cert){if(q)S.eetQueue=S.eetQueue.filter(x=>x!==q);entry.eet=null;return}
+  if(q){q.amount=entry.amount;entry.eet={queued:true,porad:q.porad}}
+  else enqueueEet(entry);
+}
+function svcOptions(selected){
+  return S.services.map(s=>`<option value="${esc(s.name)}" data-price="${s.price}" ${selected===s.name?'selected':''}>${esc(s.name)} – ${kc(s.price)}</option>`).join('')
+    +(selected&&!S.services.some(s=>s.name===selected)?`<option value="${esc(selected)}" selected>${esc(selected)}</option>`:'');
+}
+function methodSeg(id,selected){
+  return `<div class="seg" id="${id}">${[['hotovost','Hotovost'],['qr','QR'],['karta','Karta'],['prevod','Převod']]
+    .map(([m,l])=>`<button data-m="${m}" class="${(selected||'hotovost')===m?'on':''}">${l}</button>`).join('')}</div>`;
+}
+function bindMethodSeg(id){
+  const el=document.getElementById(id);if(!el)return;
+  el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+    el.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))});
+}
+const segValue=id=>document.querySelector('#'+id+' button.on')?.dataset.m||'hotovost';
+
+function settleForm(id,prefill){
   const a=S.appointments.find(x=>x.id===id);
-  a.service=$('#sService').value||a.service;
-  a.price=Math.max(0,parseFloat($('#sPrice').value)||0);
-  const method=document.querySelector('#sMethod button.on').dataset.m;
-  a.status='zaplaceno';a.paidAt=new Date().toISOString();a.method=method;
-  const entry={id:uid(),apptId:a.id,day:todayKey(),at:a.paidAt,name:a.name,service:a.service,
-    amount:a.price,method,inDiary:true,reason:'',note:'',eet:null};
-  S.diary.push(entry);audit('zaplaceno',`${a.name} ${kc(a.price)} ${method}`);
+  if(!guardChange(a))return;
+  const service=prefill?.service||a.service,price=prefill?.price??a.price,method=prefill?.method||'hotovost';
+  openSheet(`<h2>✓ Zaplaceno – do deníku (EET)</h2><p class="meta">${esc(a.name)} · proběhlo a bylo zaplaceno.</p>
+  <label>Služba</label><select id="sService" onchange="document.getElementById('sPrice').value=this.selectedOptions[0].dataset.price">${svcOptions(service)}</select>
+  <label>Cena (Kč)</label><input id="sPrice" type="number" inputmode="decimal" min="0" step="1" value="${price}">
+  <label>Jak klientka zaplatila?</label>${methodSeg('sMethod',method)}
+  <p class="meta">Dalším krokem si zápis ještě v klidu zkontrolujete – nic se zatím neodešle.</p>
+  <div class="btnrow"><button class="btn ok" id="settleNextBtn" onclick="settleReview('${id}')">Pokračovat ke kontrole</button>
+  <button class="btn ghost" onclick="closeSheet()">Zpět</button></div>`);
+  bindMethodSeg('sMethod');
+}
+function settleReview(id){
+  const a=S.appointments.find(x=>x.id===id);
+  confirmDiary({apptId:id,service:$('#sService').value||a.service,
+    price:Math.max(0,parseFloat($('#sPrice').value)||0),method:segValue('sMethod'),
+    note:diaryOf(id)?.note||'',back:()=>settleForm(id,pendingDiary)});
+}
+/* Potvrzovací krok: shrnutí + vědomé odeslání. Potvrzovací tlačítko je jinde
+   než předchozí klepnutí (vpravo nahoře pod shrnutím, zpět je dole přes celou
+   šířku) a chvíli po otevření je neaktivní – dvojí klepnutí na stejné místo
+   ani prokliknutí omylem k odeslání nevede. */
+let pendingDiary=null;
+function confirmDiary(p){
+  pendingDiary=p;
+  const a=S.appointments.find(x=>x.id===p.apptId);
+  const cert=!!S.settings.cert,prod=S.settings.eetEnv==='production';
+  openSheet(`<div style="min-height:64dvh;display:flex;flex-direction:column"><h2>Zkontrolujte před zápisem</h2>
+  ${prod?'<div class="errbox"><b>⚠️ OSTRÝ REŽIM EET</b> – tržba se eviduje doopravdy.</div>':''}
+  <div class="confirmCard">
+    <div class="name">${esc(a.name)}</div>
+    <div class="meta">${esc(p.service)} · platba ${METHOD_LABEL[p.method]||p.method}</div>
+    <div class="bigAmount" id="confirmAmount">${kc(p.price)}</div>
+    <div class="meta">${cert?(prod?'Odešle se do EET – ostrý režim.':'Odešle se do EET – testovací režim (Playground).')
+      :'EET zatím není nastavené – zapíše se jen do deníku a do EET se odešle po jeho nastavení.'}</div>
+  </div>
+  <p class="meta">Odesláním do EET se položka zamkne a nepůjde změnit.</p>
+  <div style="margin-top:auto"><div class="btnrow"><button class="btn ok confirmEet" id="confirmEetBtn" disabled onclick="applyDiary()">${cert?'Odeslat do EET':'Zapsat do deníku'}</button></div>
+  <div class="btnrow"><button class="btn ghost backSafe" id="confirmBackBtn" onclick="pendingDiary.back()">← Zpět – nic neodesílat</button></div></div></div>`);
+  setTimeout(()=>{const b=$('#confirmEetBtn');if(b)b.disabled=false},700);
+}
+async function applyDiary(){
+  const p=pendingDiary;if(!p)return;pendingDiary=null;
+  const a=S.appointments.find(x=>x.id===p.apptId);
+  if(!guardChange(a)){closeSheet();render();return}
+  const oldStatus=a.status;
+  let entry=diaryOf(a.id);
+  const wasDiary=!!(entry&&entry.inDiary);
+  a.service=p.service;a.price=p.price;a.method=p.method;a.status='zaplaceno';
+  if(!wasDiary)a.paidAt=new Date().toISOString();
+  if(!entry){entry={id:uid(),apptId:a.id,day:todayKey(),at:a.paidAt,name:a.name,service:p.service,
+    amount:p.price,method:p.method,inDiary:true,reason:'',note:p.note||'',eet:null};S.diary.push(entry)}
+  else{entry.service=p.service;entry.amount=p.price;entry.method=p.method;entry.inDiary=true;entry.reason='';
+    if(p.note!==undefined)entry.note=p.note;
+    if(!wasDiary){entry.day=todayKey();entry.at=a.paidAt}}
+  audit(oldStatus==='objednano'?'zaplaceno':'zmena-vyrizeni',
+    `${a.name} ${kc(p.price)} ${p.method} → deník${oldStatus!=='objednano'?' (dřív '+oldStatus+')':''}`);
+  syncQueue(entry);
   await saveState();closeSheet();render();
-  if(S.settings.cert){enqueueEet(entry);await saveState();processQueue(false)}
-  else toast('Zapsáno do deníku ✓');
-  receipt(id);
+  if(S.settings.cert)processQueue(false);else toast('Zapsáno do deníku ✓');
+  receipt(a.id);
 }
 function statForm(id){
   const a=S.appointments.find(x=>x.id===id);
-  const svcOpts=S.services.map(s=>`<option value="${esc(s.name)}" data-price="${s.price}" ${a.service===s.name?'selected':''}>${esc(s.name)} – ${kc(s.price)}</option>`).join('');
+  if(!guardChange(a))return;
   openSheet(`<h2>Jen do statistiky (bez EET)</h2>
   <p class="meta">${esc(a.name)} · objednávka nedopadla nebo nebyla zaplacena. Zapíše se jen do statistiky,
   aby bylo vidět, kolik by tržby dělaly i s ní. Do deníku ani do EET nepatří.</p>
-  <label>Služba</label><select id="stService" onchange="document.getElementById('stPrice').value=this.selectedOptions[0].dataset.price">${svcOpts}</select>
+  <label>Služba</label><select id="stService" onchange="document.getElementById('stPrice').value=this.selectedOptions[0].dataset.price">${svcOptions(a.service)}</select>
   <label>Cena služby (Kč)</label><input id="stPrice" type="number" inputmode="decimal" min="0" step="1" value="${a.price}">
   <label>Poznámka (nepovinná)</label><input id="stNote" placeholder="jen když chcete">
   <div class="btnrow"><button class="btn primary" onclick="toStat('${id}')">Uložit jen do statistiky</button>
@@ -312,14 +388,12 @@ function statForm(id){
 }
 async function toStat(id){
   const a=S.appointments.find(x=>x.id===id);
+  if(!guardChange(a))return;
   a.service=$('#stService').value||a.service;
   a.price=Math.max(0,parseFloat($('#stPrice').value)||0);
   const note=$('#stNote').value.trim();
-  a.status='statistika';
-  S.diary.push({id:uid(),apptId:a.id,day:todayKey(),at:new Date().toISOString(),name:a.name,
-    service:a.service,amount:a.price,method:'',inDiary:false,reason:'',note,eet:null});
-  audit('jen-statistika',`${a.name} ${kc(a.price)}${note?' ('+note+')':''}`);
-  await saveState();closeSheet();render();toast('Uloženo do statistiky (bez EET)');
+  await applyOutcome(a,'statistika',{service:a.service,price:a.price,note});
+  toast('Uloženo do statistiky (bez EET)');
 }
 function moreForm(id){
   const a=S.appointments.find(x=>x.id===id);
@@ -331,12 +405,113 @@ function moreForm(id){
     <button class="btn ghost" onclick="closeSheet()">Zpět</button></div>`);
 }
 async function closeAppt(id,status){
-  const a=S.appointments.find(x=>x.id===id);a.status=status;
-  if(!S.diary.some(d=>d.apptId===a.id))
-    S.diary.push({id:uid(),apptId:a.id,day:a.day,at:a.day+'T'+(a.time||'10:00')+':00',name:a.name,
-      service:a.service,amount:a.price,method:'',inDiary:false,reason:'',note:'',eet:null});
-  audit(status,`${a.name} ${kc(a.price)} → statistika`);await saveState();closeSheet();render();
+  const a=S.appointments.find(x=>x.id===id);
+  if(!guardChange(a))return;
+  await applyOutcome(a,status,{service:a.service,price:a.price,note:diaryOf(id)?.note||''});
   toast((status==='zruseno'?'Objednávka zrušena':'Označeno: nedostavila se')+' – započteno do statistiky');
+}
+/* Výsledky mimo deník (statistika / zrušeno / nedostavila se / zpět k vyřízení).
+   Vše vratné, dokud položka nemá POK; fronta EET se vždy zruší. */
+async function applyOutcome(a,status,{service,price,note}){
+  const oldStatus=a.status;
+  a.service=service;a.price=price;a.status=status;
+  let entry=diaryOf(a.id);
+  if(status==='objednano'){
+    if(entry){const q=queueOf(entry);if(q)S.eetQueue=S.eetQueue.filter(x=>x!==q);
+      S.diary=S.diary.filter(d=>d!==entry)}
+    delete a.paidAt;delete a.method;
+  }else{
+    if(!entry){entry={id:uid(),apptId:a.id,day:status==='statistika'?todayKey():a.day,
+      at:status==='statistika'?new Date().toISOString():a.day+'T'+(a.time||'10:00')+':00',
+      name:a.name,service,amount:price,method:'',inDiary:false,reason:'',note:note||'',eet:null};
+      S.diary.push(entry)}
+    else{entry.service=service;entry.amount=price;entry.method='';entry.inDiary=false;
+      if(note!==undefined)entry.note=note}
+    syncQueue(entry);
+  }
+  audit('zmena-vyrizeni',`${a.name} ${kc(price)} ${oldStatus} → ${status}${note?' ('+note+')':''}`);
+  await saveState();closeSheet();render();
+}
+/* Jednotné „Změnit vyřízení“ pro všechny stavy (Dnes i Deník/Statistika). */
+function changeFormAppt(id,prefill){
+  const a=S.appointments.find(x=>x.id===id);
+  const d=diaryOf(id);
+  if(isLocked(d)){lockedForm(d);return}
+  if(!guardChange(a))return;
+  const service=prefill?.service||d?.service||a.service;
+  const price=prefill?.price??d?.amount??a.price;
+  const note=prefill?.note??d?.note??'';
+  const method=prefill?.method||d?.method||a.method||'hotovost';
+  const queued=d&&d.eet&&d.eet.queued;
+  openSheet(`<h2>Změnit vyřízení</h2>
+  <p class="meta">${esc(a.name)} · teď: <b>${STATUS_LABEL[a.status]||'k vyřízení'}</b>${queued?' · EET ve frontě (ještě neodesláno, měnit jde)':''}.<br>
+  Měnit jde všechno, co ještě nebylo odesláno do EET.</p>
+  <label>Služba</label><select id="chService" onchange="document.getElementById('chPrice').value=this.selectedOptions[0].dataset.price">${svcOptions(service)}</select>
+  <label>Cena (Kč)</label><input id="chPrice" type="number" inputmode="decimal" min="0" step="1" value="${price}">
+  <label>Způsob platby (pro zápis do deníku)</label>${methodSeg('chMethod',method)}
+  <label>Poznámka (nepovinná)</label><input id="chNote" placeholder="jen když chcete" value="${esc(note)}">
+  <div class="btnrow" style="flex-direction:column">
+    <button class="btn ok" onclick="changeOutcome('${id}','zaplaceno')">✓ Zaplaceno – do deníku (EET)</button>
+    <button class="btn" onclick="changeOutcome('${id}','statistika')">Jen do statistiky (bez EET)</button>
+    <button class="btn" onclick="changeOutcome('${id}','nedostavila')">Nedostavila se</button>
+    <button class="btn" onclick="changeOutcome('${id}','zruseno')">Zrušeno</button>
+    <button class="btn" onclick="changeOutcome('${id}','objednano')">↩ Vrátit k vyřízení</button>
+    <button class="btn primary" onclick="changeOutcome('${id}','uprava')">Uložit jen úpravu služby / ceny / poznámky</button>
+    <button class="btn ghost" onclick="closeSheet()">Zpět beze změny</button></div>`);
+  bindMethodSeg('chMethod');
+}
+function changeFormDiary(diaryId){
+  const d=S.diary.find(x=>x.id===diaryId);
+  if(!d)return;
+  if(isLocked(d)){lockedForm(d);return}
+  changeFormAppt(d.apptId);
+}
+async function changeOutcome(id,outcome){
+  const a=S.appointments.find(x=>x.id===id);
+  if(!guardChange(a))return;
+  const data={service:$('#chService').value||a.service,
+    price:Math.max(0,parseFloat($('#chPrice').value)||0),
+    note:$('#chNote').value.trim(),method:segValue('chMethod')};
+  const d=diaryOf(id);
+  if(outcome==='zaplaceno'){
+    confirmDiary({apptId:id,...data,back:()=>changeFormAppt(id,pendingDiary)});
+    return;
+  }
+  if(outcome==='uprava'){
+    if(d&&d.inDiary&&(data.price!==d.amount||data.service!==d.service)){
+      // změna částky/služby v deníku mění i to, co se odešle do EET – vědomý krok
+      confirmDiary({apptId:id,...data,back:()=>changeFormAppt(id,pendingDiary)});
+      return;
+    }
+    if(d){d.service=data.service;d.amount=data.price;d.note=data.note}
+    a.service=data.service;a.price=data.price;
+    audit('uprava-polozky',`${a.name} ${kc(data.price)}${data.note?' ('+data.note+')':''}`);
+    if(d)syncQueue(d);
+    await saveState();closeSheet();render();toast('Úprava uložena');
+    return;
+  }
+  await applyOutcome(a,outcome,data);
+  toast(outcome==='objednano'?'Vráceno k vyřízení':'Vyřízení změněno');
+}
+/* Zamčená položka (má POK): jen poznámka a účtenka. */
+function lockedForm(d){
+  const a=S.appointments.find(x=>x.id===d.apptId);
+  const env=d.eet.env==='production'?'ostrý režim':'testovací režim (Playground)';
+  openSheet(`<h2>🔒 Odesláno do EET</h2>
+  <div class="lockbox"><b>${esc(d.name)}</b> · ${esc(d.service)} · ${kc(d.amount)}<br>
+  <span class="meta">Položka už byla odeslána do EET (${env}), proto nejde změnit částku, službu ani zařazení.
+  POK: ${esc(d.eet.pok)}</span></div>
+  <label>Poznámka</label><input id="lkNote" value="${esc(d.note||'')}" placeholder="poznámku měnit jde">
+  <div class="btnrow" style="flex-direction:column">
+    <button class="btn primary" onclick="saveLockedNote('${d.id}')">Uložit poznámku</button>
+    ${a?`<button class="btn" onclick="receipt('${a.id}')">🧾 Zobrazit účtenku</button>`:''}
+    <button class="btn ghost" onclick="closeSheet()">Zpět</button></div>`);
+}
+async function saveLockedNote(diaryId){
+  const d=S.diary.find(x=>x.id===diaryId);
+  d.note=$('#lkNote').value.trim();
+  audit('poznamka',`${d.name}${d.note?' ('+d.note+')':''}`);
+  await saveState();closeSheet();render();toast('Poznámka uložena');
 }
 
 /* ---------- Účtenka ---------- */
@@ -391,7 +566,9 @@ function diaryCard(d){
       ${d.eet&&d.eet.pok?'<span class="badge ok">EET ✓</span>':''}${d.eet&&d.eet.queued?'<span class="badge due">EET ve frontě</span>':''}</div>
     <div class="meta">${new Date(d.at).toLocaleString('cs-CZ')} · ${esc(d.service)}${d.method?' · '+(METHOD_LABEL[d.method]||d.method):''}${d.note?' · '+esc(d.note):''}</div></div>
     <div class="price">${kc(d.amount)}</div></div>
-    <div class="btnrow"><button class="btn ghost small" onclick="correctForm('${d.id}')">Opravit / přesunout…</button></div></div>`;
+    <div class="btnrow">${isLocked(d)
+      ?`<span class="badge ok">🔒 EET odesláno</span><button class="btn ghost small" onclick="changeFormDiary('${d.id}')">Poznámka / účtenka</button>`
+      :`<button class="btn ghost small" onclick="changeFormDiary('${d.id}')">Změnit vyřízení</button>`}</div></div>`;
 }
 function renderDenik(){
   const[from,to]=periodRange();
@@ -417,33 +594,6 @@ function renderDenik(){
   h+='<h2>📊 Statistika</h2>';
   h+=outD.length?outD.map(diaryCard).join(''):'<div class="empty">V tomto období žádná nedopadlá objednávka.</div>';
   $('#view').innerHTML=h;
-}
-function correctForm(id){
-  const d=S.diary.find(x=>x.id===id);
-  openSheet(`<h2>Oprava položky</h2>
-  <p class="meta">${esc(d.name)} · ${esc(d.service)} · ${kc(d.amount)} · ${d.inDiary?'v deníku':'ve statistice'}<br>
-  Oprava i přesun se zapíšou do historie změn – nic se nemaže beze stopy.</p>
-  <label>Nová částka (Kč)</label><input id="cAmount" type="number" inputmode="decimal" min="0" step="1" value="${d.amount}">
-  <label>Poznámka (nepovinná)</label><input id="cReason" placeholder="jen když chcete" value="${esc(d.note||'')}">
-  <div class="btnrow" style="flex-direction:column">
-    <button class="btn primary" onclick="correct('${id}','amount')">Uložit opravenou částku</button>
-    ${d.inDiary?`<button class="btn" onclick="correct('${id}','out')">Přesunout do statistiky (bez EET)</button>`
-               :`<button class="btn" onclick="correct('${id}','in')">Přesunout do deníku (zaplaceno, EET)</button>`}
-    <button class="btn ghost" onclick="closeSheet()">Zpět</button></div>`);
-}
-async function correct(id,what){
-  const d=S.diary.find(x=>x.id===id),note=$('#cReason').value.trim();
-  if(note)d.note=note;
-  const a=S.appointments.find(x=>x.id===d.apptId);
-  if(what==='amount'){const old=d.amount;d.amount=Math.max(0,parseFloat($('#cAmount').value)||0);
-    if(a&&a.status==='zaplaceno')a.price=d.amount;
-    audit('oprava-castky',`${d.name} ${kc(old)} → ${kc(d.amount)}${note?' ('+note+')':''}`)}
-  if(what==='out'){d.inDiary=false;audit('presun-do-statistiky',`${d.name} ${kc(d.amount)}${note?' ('+note+')':''}`);
-    if(a&&a.status==='zaplaceno')a.status='statistika'}
-  if(what==='in'){d.inDiary=true;d.reason='';audit('presun-do-deniku',`${d.name} ${kc(d.amount)}${note?' ('+note+')':''}`);
-    if(a){a.status='zaplaceno';a.price=d.amount}}
-  await saveState();closeSheet();render();toast('Oprava uložena');
-  if(what==='in'&&S.settings.cert&&!d.eet){enqueueEet(d);await saveState();processQueue(false)}
 }
 function download(name,content,type='text/plain'){
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));
@@ -951,6 +1101,7 @@ async function processQueue(manual){
   try{
     for(const q of S.eetQueue.filter(x=>x.status==='ceka')){
       if(q.env!==S.settings.eetEnv)continue; // fronta z jiného režimu se neposílá
+      q.sending=true;
       try{
         const msg=await buildEetMessage({porad:q.porad,amount:q.amount,datTrzby:q.datTrzby,
           overeni:false,prvni:q.attempts===0});
@@ -969,6 +1120,7 @@ async function processQueue(manual){
         }
       }catch(e){q.attempts+=1;q.lastError=e.message;
         if(manual)toast('Odeslání se nepovedlo (bez připojení?) – zůstává ve frontě',5000)}
+      delete q.sending;
       const deadline=new Date(q.firstAttemptAt).getTime()+48*3600e3;
       if(q.status==='ceka'&&Date.now()>deadline&&manual)
         toast('⚠️ Tržba '+q.porad+' čeká na EET přes 48 hodin!',7000);

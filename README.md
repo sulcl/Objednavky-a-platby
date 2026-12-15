@@ -1,6 +1,6 @@
 # Objednávky a platby
 
-Pilotní verze 0.4.0 – objednávky, peněžní deník a EET 2.0 pro drobné podnikatele ve službách.
+Pilotní verze 0.5.0 – objednávky, peněžní deník a EET 2.0 pro drobné podnikatele ve službách.
 
 - Objednávky podle času, večerní přehled zítřka, vyřízení jedním klepnutím.
 - Deník jen pro proběhlé a zaplacené služby; nedopadlé objednávky jdou do oddělené statistiky bez EET, aby bylo vidět, kolik by tržby dělaly i s nimi.
