@@ -86,7 +86,7 @@ input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;accent-color:var(--acc
 </style>
 </head>
 <body>
-<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">Deník a EET · pilotní verze 0.5.0</div></header>
+<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">Deník a EET · pilotní verze 0.5.1</div></header>
 <div id="prodBanner">⚠️ OSTRÝ REŽIM EET – tržby se evidují doopravdy</div>
 <div id="updateBar"><span>✨ Nová verze aplikace je připravená.</span><button class="btn small" id="updateBtn">Aktualizovat</button></div>
 <main id="view"></main>
@@ -106,7 +106,7 @@ input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;accent-color:var(--acc
 //# sourceMappingURL=forge.min.js.map</script>
 <script>
 'use strict';
-const APP_VERSION='0.5.0';
+const APP_VERSION='0.5.1';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
@@ -116,6 +116,11 @@ const dayKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const todayKey=()=>dayKey(new Date());
 function addDays(key,n){const d=new Date(key+'T12:00:00');d.setDate(d.getDate()+n);return dayKey(d)}
 function fmtDay(key){const d=new Date(key+'T12:00:00');return d.toLocaleDateString('cs-CZ',{weekday:'long',day:'numeric',month:'long'})}
+/* 0.5.1: den položky deníku/statistiky se vždy odvozuje z jejího času `at`
+   v lokálním čase zařízení. Uložené `day` se při změnách vyřízení nemuselo
+   aktualizovat, takže dnešní platba mohla v období „Den“ chybět a objevit se
+   až v „Týdnu“. `at` je jediný zdroj pravdy, `day` se s ním drží v souladu. */
+function entryDay(d){const t=new Date(d.at);return isNaN(t)?(d.day||todayKey()):dayKey(t)}
 function toast(msg,ms=3200){const t=$('#toast');t.textContent=msg;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',ms)}
 
 /* ---------- IndexedDB ---------- */
@@ -157,7 +162,8 @@ async function loadState(){S=await idbGet('kv','state');if(!S){S=seedState();awa
 function migrateState(){
   let changed=false;
   if(!S.google){S.google={enabled:false,salt:null,driveFileId:null,lastDriveBackup:null,needsLogin:false,sheetId:null,sheetUrl:null,lastSheetExport:null};changed=true}
-  (S.diary||[]).forEach(d=>{if(d.note===undefined){d.note='';changed=true}});
+  (S.diary||[]).forEach(d=>{if(d.note===undefined){d.note='';changed=true}
+    const ed=entryDay(d);if(d.day!==ed){d.day=ed;changed=true}});
   (S.eetQueue||[]).forEach(q=>{if(q.sending){delete q.sending;changed=true}});
   if(S.settings.countStatOther===undefined){S.settings.countStatOther=true;changed=true}
   if(S.settings.countNoShow===undefined){S.settings.countNoShow=false;changed=true}
@@ -370,7 +376,8 @@ async function applyDiary(){
     amount:p.price,method:p.method,inDiary:true,reason:'',note:p.note||'',outcome:'zaplaceno',eet:null};S.diary.push(entry)}
   else{entry.service=p.service;entry.amount=p.price;entry.method=p.method;entry.inDiary=true;entry.reason='';entry.outcome='zaplaceno';
     if(p.note!==undefined)entry.note=p.note;
-    if(!wasDiary){entry.day=todayKey();entry.at=a.paidAt}}
+    if(!wasDiary){entry.at=a.paidAt}
+    entry.day=entryDay(entry)}
   audit(oldStatus==='objednano'?'zaplaceno':'zmena-vyrizeni',
     `${a.name} ${kc(p.price)} ${p.method} → deník${oldStatus!=='objednano'?' (dřív '+oldStatus+')':''}`);
   syncQueue(entry);
@@ -425,12 +432,15 @@ async function applyOutcome(a,status,{service,price,note}){
       S.diary=S.diary.filter(d=>d!==entry)}
     delete a.paidAt;delete a.method;
   }else{
-    if(!entry){entry={id:uid(),apptId:a.id,day:status==='statistika'?todayKey():a.day,
-      at:status==='statistika'?new Date().toISOString():a.day+'T'+(a.time||'10:00')+':00',
+    /* Statistika se váže k okamžiku vyřízení, nedostavila se / zrušeno
+       k termínu objednávky – a to i při změně už existující položky. */
+    const at=status==='statistika'?new Date().toISOString():a.day+'T'+(a.time||'10:00')+':00';
+    if(!entry){entry={id:uid(),apptId:a.id,day:'',at,
       name:a.name,service,amount:price,method:'',inDiary:false,reason:'',note:note||'',outcome:status,eet:null};
       S.diary.push(entry)}
-    else{entry.service=service;entry.amount=price;entry.method='';entry.inDiary=false;entry.outcome=status;
+    else{entry.service=service;entry.amount=price;entry.method='';entry.inDiary=false;entry.outcome=status;entry.at=at;
       if(note!==undefined)entry.note=note}
+    entry.day=entryDay(entry);
     syncQueue(entry);
   }
   audit('zmena-vyrizeni',`${a.name} ${kc(price)} ${oldStatus} → ${status}${note?' ('+note+')':''}`);
@@ -559,9 +569,10 @@ function periodRange(){
   const t=todayKey();
   if(period==='den')return[t,t];
   if(period==='tyden'){const d=new Date(t+'T12:00:00');const dow=(d.getDay()+6)%7;return[addDays(t,-dow),addDays(t,6-dow)]}
-  if(period==='mesic')return[t.slice(0,8)+'01',dayKey(new Date(new Date(t).getFullYear(),new Date(t).getMonth()+1,0))];
+  if(period==='mesic'){const d=new Date(t+'T12:00:00');return[t.slice(0,8)+'01',dayKey(new Date(d.getFullYear(),d.getMonth()+1,0))]}
   return[t.slice(0,4)+'-01-01',t.slice(0,4)+'-12-31'];
 }
+const inPeriod=(d,from,to)=>{const k=entryDay(d);return k>=from&&k<=to};
 const REASON_LABEL={neplaceno:'neplaceno',zdarma:'zdarma',oprava:'oprava'};
 /* Podskupiny statistiky: „nedostavila se“ zvlášť, ostatní nedopadlé = „jiné“. */
 const statGroup=d=>d.inDiary?'denik':(d.outcome==='nedostavila'?'nedostavila':'jine');
@@ -579,7 +590,7 @@ function diaryCard(d){
 }
 function renderDenik(){
   const[from,to]=periodRange();
-  const items=S.diary.filter(d=>d.day>=from&&d.day<=to).sort((x,y)=>y.at.localeCompare(x.at));
+  const items=S.diary.filter(d=>inPeriod(d,from,to)).sort((x,y)=>y.at.localeCompare(x.at));
   const inD=items.filter(d=>d.inDiary);
   const other=items.filter(d=>statGroup(d)==='jine');
   const noShow=items.filter(d=>statGroup(d)==='nedostavila');
@@ -589,6 +600,7 @@ function renderDenik(){
   const totalParts=['deník',countOther?'statistika – jiné':null,countNoShow?'nedostavila se':null].filter(Boolean).join(' + ');
   let h=`<div class="seg">${[['den','Den'],['tyden','Týden'],['mesic','Měsíc'],['rok','Rok']]
     .map(([k,l])=>`<button class="${period===k?'on':''}" onclick="period='${k}';render()">${l}</button>`).join('')}</div>
+  <p class="meta" style="text-align:center;margin:6px 0">${period==='den'?'Dnes · '+fmtDay(from):fmtDay(from)+' – '+fmtDay(to)}</p>
   <div class="card">
     <div class="sum total"><span>💰 Deník (potvrzené zaplacené)</span><b>${kc(sum(inD))}</b></div>
     <div class="sum"><span>📊 Statistika – jiné (zrušeno, nedopadlo)</span><b>${kc(sum(other))}</b></div>
@@ -626,9 +638,9 @@ function download(name,content,type='text/plain'){
 function exportCsv(){
   const[from,to]=periodRange();
   const rows=[['datum','cas','klientka','sluzba','castka_kc','platba','zarazeni','podskupina','poznamka','eet_pok']];
-  S.diary.filter(d=>d.day>=from&&d.day<=to).sort((x,y)=>x.at.localeCompare(y.at)).forEach(d=>{
+  S.diary.filter(d=>inPeriod(d,from,to)).sort((x,y)=>x.at.localeCompare(y.at)).forEach(d=>{
     const dt=new Date(d.at);
-    rows.push([d.day,pad(dt.getHours())+':'+pad(dt.getMinutes()),d.name,d.service,
+    rows.push([entryDay(d),pad(dt.getHours())+':'+pad(dt.getMinutes()),d.name,d.service,
       d.amount.toFixed(2).replace('.',','),METHOD_LABEL[d.method]||'',d.inDiary?'denik':'statistika',statGroup(d)==='nedostavila'?'nedostavila se':statGroup(d)==='jine'?'jine':'denik',
       d.note||REASON_LABEL[d.reason]||'',d.eet?.pok||''])});
   download('denik-'+from+'_'+to+'.csv','\ufeff'+rows.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(';')).join('\r\n'),'text/csv;charset=utf-8');
@@ -1451,7 +1463,7 @@ function sheetRows(inDiary){
   const rows=[['datum','čas','klientka','služba','částka (Kč)','platba','podskupina','EET POK','poznámka']];
   S.diary.filter(d=>d.inDiary===inDiary).sort((x,y)=>x.at.localeCompare(y.at)).forEach(d=>{
     const dt=new Date(d.at);
-    rows.push([d.day,pad(dt.getHours())+':'+pad(dt.getMinutes()),d.name,d.service,d.amount,
+    rows.push([entryDay(d),pad(dt.getHours())+':'+pad(dt.getMinutes()),d.name,d.service,d.amount,
       METHOD_LABEL[d.method]||'',GROUP_LABEL[statGroup(d)],d.eet?.pok||'',d.note||''])});
   return rows;
 }
