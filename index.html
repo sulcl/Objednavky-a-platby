@@ -81,7 +81,7 @@ input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;accent-color:var(--acc
 </style>
 </head>
 <body>
-<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">Deník a EET · pilotní verze 0.3.0</div></header>
+<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">Deník a EET · pilotní verze 0.4.0</div></header>
 <div id="prodBanner">⚠️ OSTRÝ REŽIM EET – tržby se evidují doopravdy</div>
 <div id="updateBar"><span>✨ Nová verze aplikace je připravená.</span><button class="btn small" id="updateBtn">Aktualizovat</button></div>
 <main id="view"></main>
@@ -101,7 +101,7 @@ input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;accent-color:var(--acc
 //# sourceMappingURL=forge.min.js.map</script>
 <script>
 'use strict';
-const APP_VERSION='0.3.0';
+const APP_VERSION='0.4.0';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
@@ -142,6 +142,7 @@ function seedState(){
       appt(tm,'16:00','Ukázková Eva K.','+420 777 000 555',services[4],''),
     ],
     diary:[],audit:[],eetQueue:[],seq:0,lastBackup:null,
+    google:{enabled:false,salt:null,driveFileId:null,lastDriveBackup:null,needsLogin:false,sheetId:null,sheetUrl:null,lastSheetExport:null},
     settings:{businessName:'Perfect studio Eva',eetEnv:'playground',unitId:'',pokladnaId:'POKL1',cert:null,eetVerified:false}};
 }
 async function loadState(){S=await idbGet('kv','state');if(!S){S=seedState();await saveState()}else if(migrateState())await saveState()}
@@ -150,6 +151,7 @@ async function loadState(){S=await idbGet('kv','state');if(!S){S=seedState();awa
    služby, bez povinného důvodu. Migrace nic nemaže, je idempotentní. */
 function migrateState(){
   let changed=false;
+  if(!S.google){S.google={enabled:false,salt:null,driveFileId:null,lastDriveBackup:null,needsLogin:false,sheetId:null,sheetUrl:null,lastSheetExport:null};changed=true}
   (S.diary||[]).forEach(d=>{if(d.note===undefined){d.note='';changed=true}});
   (S.appointments||[]).forEach(a=>{
     if(['nezapsano','zruseno','nedostavila'].includes(a.status)&&!S.diary.some(d=>d.apptId===a.id)){
@@ -161,7 +163,8 @@ function migrateState(){
   });
   return changed;
 }
-async function saveState(){await idbPut('kv','state',S)}
+async function saveState(){await idbPut('kv','state',S);scheduleDriveBackup()}
+async function saveStateQuiet(){await idbPut('kv','state',S)}
 function audit(action,detail){S.audit.push({at:new Date().toISOString(),action,detail})}
 
 /* ---------- Navigation / sheets ---------- */
@@ -405,7 +408,10 @@ function renderDenik(){
   <p class="meta">V deníku jsou jen služby, které proběhly a byly zaplacené. Statistika ukazuje neproběhlé
   a nezaplacené objednávky za cenu služby – do daní ani do EET nepatří, slouží jen pro přehled,
   kolik by tržby dělaly i s nimi.</p>
-  <div class="btnrow"><button class="btn" onclick="exportCsv()">⬇️ Export deníku a statistiky (CSV)</button></div>
+  <div class="btnrow"><button class="btn" onclick="exportCsv()">⬇️ Export deníku a statistiky (CSV)</button>
+  <button class="btn" onclick="exportSheets()">📗 Exportovat deník do Google tabulky</button></div>
+  ${S.google&&S.google.sheetUrl?`<p class="meta">Google tabulka: <a href="${esc(S.google.sheetUrl)}" target="_blank" rel="noopener">otevřít tabulku</a>${S.google.lastSheetExport?' · poslední export '+new Date(S.google.lastSheetExport).toLocaleString('cs-CZ'):''}</p>`:''}
+  <p class="small">Google tabulka je nešifrovaný přehled pro vás a účetní, ne záloha – záloha je šifrovaná na Drive (Nastavení).</p>
   <h2>💰 Deník</h2>`;
   h+=inD.length?inD.map(diaryCard).join(''):'<div class="empty">V tomto období zatím žádná zaplacená služba.</div>';
   h+='<h2>📊 Statistika</h2>';
@@ -737,9 +743,12 @@ function renderNastaveni(){
     <p class="small">V pilotu je výchozí testovací režim – ostrá tržba se omylem odeslat nedá.</p>
   </div>
 
+  <h2>Google – záloha a tabulka</h2>
+  <div class="card" id="googleCard">${googleCardHtml()}</div>
+
   <h2>Záloha dat</h2>
   <div class="card">
-    <p class="meta">${S.lastBackup?`Poslední záloha: ${new Date(S.lastBackup).toLocaleString('cs-CZ')} (${backupAge===0?'dnes':backupAge+' dní zpět'})`:'Záloha zatím žádná.'}
+    <p class="meta" id="fileBackupMeta">${S.lastBackup?`Poslední záloha: ${new Date(S.lastBackup).toLocaleString('cs-CZ')} (${backupAge===0?'dnes':backupAge+' dní zpět'})`:'Záloha zatím žádná.'}
     ${backupAge===null||backupAge>=7?'<br><b>Doporučujeme zálohu udělat teď.</b>':''}</p>
     <p class="small">Data jsou jen v tomto telefonu. Záloha je šifrovaný soubor chráněný heslem – uložte si ho třeba do e-mailu nebo cloudu. Certifikát EET se nezálohuje (nový jde kdykoli vygenerovat v DIS+).</p>
     <div class="btnrow">
@@ -992,7 +1001,7 @@ async function doBackup(){
   const key=await deriveKey(p1,salt);
   const plain=new TextEncoder().encode(JSON.stringify({exportedAt:new Date().toISOString(),state:S}));
   const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,plain);
-  const file={magic:'salon-eva-zaloha-v1',salt:b64(salt),iv:b64(iv),data:b64(cipher)};
+  const file={magic:'salon-eva-zaloha-v1',exportedAt:new Date().toISOString(),salt:b64(salt),iv:b64(iv),data:b64(cipher)};
   download('zaloha-salon-'+todayKey()+'.json',JSON.stringify(file),'application/json');
   S.lastBackup=new Date().toISOString();audit('zaloha-vytvorena','');await saveState();
   closeSheet();render();toast('Záloha stažena ✓');
@@ -1019,6 +1028,291 @@ async function doRestore(){
     S=data.state;migrateState();audit('zaloha-obnovena',data.exportedAt);await saveState();
     closeSheet();show('dnes');toast('Data obnovena ✓');
   }catch(e){console.error(e);toast('Obnova se nepovedla – špatné heslo nebo soubor',5000)}
+}
+
+/* ---------- Google: záloha na Drive + export do Sheets (0.4.0) ----------
+   Žádný server ani client secret: token flow přes Google Identity Services
+   přímo v prohlížeči. Oprávnění jen drive.appdata (skrytá složka aplikace,
+   šifrovaná záloha) a drive.file (tabulka vytvořená aplikací) – obě necitlivá.
+   CLIENT_ID je veřejné; dokud ho Luděk po založení projektu v Google Cloudu
+   nedodá (viz ../ZALOHA-GOOGLE.md), je prázdné a funkce se jen vysvětlí v UI. */
+const GOOGLE_CLIENT_ID='';
+const GOOGLE_SCOPES='https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file';
+const DRIVE_BACKUP_NAME='objednavky-zaloha.json';
+let gToken=null,gTokenExp=0,gTokenClient=null,gTokenWait=null,gisLoading=null;
+let driveTimer=null,driveBusy=false,drivePending=false;
+
+function googleCardHtml(){
+  const g=S.google||{};
+  if(!GOOGLE_CLIENT_ID)return `<p>☁️ Záloha na Google Drive a export do Google tabulky zatím nejsou nastavené –
+    chybí propojení s Googlem (client ID). Aplikace funguje normálně dál, zálohu zatím dělejte
+    šifrovaným souborem níže.</p>`;
+  if(!g.enabled)return `<p>☁️ <b>Automatická šifrovaná záloha</b> na váš Google Drive – do skryté složky
+    aplikace, kam vidí jen ona. Záloha je šifrovaná vaším heslem, Google ji přečíst neumí.
+    Certifikát EET se nezálohuje.</p>
+    <div class="btnrow" style="flex-direction:column">
+      <button class="btn primary" onclick="driveEnableForm()">Zapnout zálohu na Google Drive</button>
+      <button class="btn" onclick="driveRestoreForm()">Obnovit z Google Drive (nový telefon)</button>
+      <button class="btn" onclick="exportSheets()">📗 Exportovat deník do Google tabulky</button>
+    </div>
+    <p class="small">Google tabulka je nešifrovaný přehled, ne záloha.</p>
+    ${g.sheetUrl?`<p class="meta">Tabulka: <a href="${esc(g.sheetUrl)}" target="_blank" rel="noopener">otevřít tabulku</a></p>`:''}`;
+  const last=g.lastDriveBackup?new Date(g.lastDriveBackup):null;
+  const lastTxt=last?(dayKey(last)===todayKey()?'dnes '+pad(last.getHours())+':'+pad(last.getMinutes())
+    :last.toLocaleString('cs-CZ')):'zatím žádná';
+  return `<p>☁️ Záloha na Google Drive: <b>${lastTxt}${last?' ✓':''}</b>
+    ${g.needsLogin?'<br><b>Čeká na přihlášení ke Googlu</b> – klepněte na Zálohovat teď.':''}</p>
+    <div class="btnrow" style="flex-direction:column">
+      <button class="btn primary" onclick="driveBackupNow(true)">Zálohovat teď</button>
+      <button class="btn" onclick="driveRestoreForm()">Obnovit z Google Drive</button>
+      <button class="btn" onclick="exportSheets()">📗 Exportovat deník do Google tabulky</button>
+      <button class="btn ghost" onclick="driveDisable()">Vypnout automatickou zálohu</button>
+    </div>
+    <p class="small">Záloha běží sama po změně dat a při otevření aplikace, šifrovaná vaším heslem.
+    Google tabulka je nešifrovaný přehled, ne záloha.</p>
+    ${g.sheetUrl?`<p class="meta">Tabulka: <a href="${esc(g.sheetUrl)}" target="_blank" rel="noopener">otevřít tabulku</a>${g.lastSheetExport?' · poslední export '+new Date(g.lastSheetExport).toLocaleString('cs-CZ'):''}</p>`:''}`;
+}
+function refreshGoogleCard(){const el=$('#googleCard');if(el)el.innerHTML=googleCardHtml();
+  const fb=$('#fileBackupMeta');if(fb&&S.lastBackup)fb.innerHTML='Poslední záloha: '+new Date(S.lastBackup).toLocaleString('cs-CZ')}
+
+function loadGis(){
+  if(window.google&&google.accounts&&google.accounts.oauth2)return Promise.resolve();
+  if(gisLoading)return gisLoading;
+  gisLoading=new Promise((res,rej)=>{
+    const sc=document.createElement('script');
+    sc.src='https://accounts.google.com/gsi/client';sc.async=true;
+    sc.onload=()=>res();sc.onerror=()=>{gisLoading=null;rej(new Error('Google přihlášení se nepodařilo načíst (bez připojení?)'))};
+    document.head.appendChild(sc);
+  });
+  return gisLoading;
+}
+async function getGoogleToken(interactive){
+  if(!GOOGLE_CLIENT_ID)throw new Error('Propojení s Googlem zatím není nastavené');
+  if(gToken&&Date.now()<gTokenExp-60000)return gToken;
+  await loadGis();
+  if(!gTokenClient){
+    gTokenClient=google.accounts.oauth2.initTokenClient({
+      client_id:GOOGLE_CLIENT_ID,scope:GOOGLE_SCOPES,
+      callback:resp=>{
+        const w=gTokenWait;gTokenWait=null;if(!w)return;
+        if(resp&&resp.access_token){gToken=resp.access_token;
+          gTokenExp=Date.now()+((resp.expires_in||3600)*1000);w.res(gToken)}
+        else w.rej(new Error('Přihlášení ke Googlu se nepovedlo'));
+      },
+      error_callback:err=>{
+        const w=gTokenWait;gTokenWait=null;if(w)w.rej(new Error('Přihlášení ke Googlu se nepovedlo'));
+      },
+    });
+  }
+  return new Promise((res,rej)=>{
+    gTokenWait={res,rej};
+    try{gTokenClient.requestAccessToken({prompt:interactive?'consent':''})}
+    catch(e){gTokenWait=null;rej(e)}
+  });
+}
+async function googleFetch(url,opts={},interactive=false){
+  const token=await getGoogleToken(interactive);
+  const r=await fetch(url,{...opts,headers:{...(opts.headers||{}),Authorization:'Bearer '+token}});
+  if(r.status===401){gToken=null;gTokenExp=0;
+    const t2=await getGoogleToken(interactive);
+    return fetch(url,{...opts,headers:{...(opts.headers||{}),Authorization:'Bearer '+t2}});
+  }
+  return r;
+}
+async function googleJson(url,opts={},interactive=false){
+  const r=await googleFetch(url,opts,interactive);
+  if(!r.ok)throw new Error('Google vrátil chybu '+r.status);
+  return r.json();
+}
+
+/* --- zapnutí / vypnutí --- */
+function driveEnableForm(){
+  if(!GOOGLE_CLIENT_ID){toast('Propojení s Googlem zatím není nastavené',4500);return}
+  openSheet(`<h2>☁️ Záloha na Google Drive</h2>
+  <p class="meta">Nastavte si heslo zálohy. Záloha se jím šifruje přímo v telefonu, Google uvidí jen
+  šifrovaný soubor ve skryté složce aplikace. Heslo si dobře zapamatujte – při obnově na novém
+  telefonu ho budete potřebovat a bez něj zálohu nikdo neotevře, ani my.</p>
+  <label>Heslo zálohy</label><input type="password" id="gPass" autocomplete="new-password">
+  <label>Heslo ještě jednou</label><input type="password" id="gPass2" autocomplete="new-password">
+  <div class="btnrow"><button class="btn primary" onclick="driveEnable()">Zapnout a zálohovat</button>
+  <button class="btn ghost" onclick="closeSheet()">Zpět</button></div>`);
+}
+async function driveEnable(){
+  const p1=$('#gPass').value,p2=$('#gPass2').value;
+  if(p1.length<6){toast('Heslo musí mít aspoň 6 znaků');return}
+  if(p1!==p2){toast('Hesla se neshodují');return}
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  const key=await deriveKey(p1,salt); // neexportovatelný klíč, heslo se nikam neukládá
+  await idbPut('keys','backupKey',key);
+  S.google.enabled=true;S.google.salt=b64(salt);S.google.needsLogin=false;
+  audit('google-zaloha-zapnuta','');await saveStateQuiet();
+  closeSheet();render();
+  await driveBackupNow(true);
+}
+async function driveDisable(){
+  S.google.enabled=false;audit('google-zaloha-vypnuta','');await saveStateQuiet();
+  render();toast('Automatická záloha vypnuta (záloha na Drive zůstává)');
+}
+
+/* --- nahrání zálohy --- */
+function scheduleDriveBackup(delay=2500){
+  if(!GOOGLE_CLIENT_ID||!S||!S.google||!S.google.enabled)return;
+  clearTimeout(driveTimer);
+  driveTimer=setTimeout(()=>driveBackupNow(false),delay);
+}
+async function driveBackupNow(manual){
+  if(!GOOGLE_CLIENT_ID){if(manual)toast('Propojení s Googlem zatím není nastavené',4500);return}
+  if(!S.google.enabled){if(manual)driveEnableForm();return}
+  if(driveBusy){drivePending=true;return}
+  driveBusy=true;
+  try{
+    const key=await idbGet('keys','backupKey');
+    if(!key)throw new Error('Chybí klíč zálohy – zapněte zálohu znovu');
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const exportedAt=new Date().toISOString();
+    const plain=new TextEncoder().encode(JSON.stringify({exportedAt,state:S}));
+    const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,plain);
+    const blob=JSON.stringify({magic:'salon-eva-zaloha-v1',exportedAt,
+      salt:S.google.salt,iv:b64(iv),data:b64(cipher)});
+    let fileId=S.google.driveFileId;
+    if(!fileId){
+      const q=encodeURIComponent(`name='${DRIVE_BACKUP_NAME}'`);
+      const list=await googleJson(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id,name,modifiedTime)`,{},manual);
+      fileId=list.files&&list.files[0]&&list.files[0].id;
+    }
+    if(fileId){
+      const r=await googleFetch(`https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`,
+        {method:'PATCH',headers:{'Content-Type':'application/json'},body:blob},manual);
+      if(!r.ok)throw new Error('Nahrání zálohy se nepovedlo ('+r.status+')');
+    }else{
+      const boundary='objednavky-'+uid();
+      const body=`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`+
+        JSON.stringify({name:DRIVE_BACKUP_NAME,parents:['appDataFolder']})+
+        `\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${blob}\r\n--${boundary}--`;
+      const created=await googleJson('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
+        {method:'POST',headers:{'Content-Type':`multipart/related; boundary=${boundary}`},body},manual);
+      fileId=created.id;
+    }
+    S.google.driveFileId=fileId;S.google.lastDriveBackup=exportedAt;S.google.needsLogin=false;
+    S.lastBackup=exportedAt;
+    await saveStateQuiet();refreshGoogleCard();
+    if(manual)toast('Záloha na Google Drive hotová ✓');
+  }catch(e){
+    console.error(e);
+    S.google.needsLogin=true;await saveStateQuiet();refreshGoogleCard();
+    if(manual)toast('Záloha se nepovedla: '+e.message,6000);
+    // automatická záloha nikdy neblokuje práci – jen se odloží a ukáže v nastavení
+  }finally{
+    driveBusy=false;
+    if(drivePending){drivePending=false;scheduleDriveBackup(1000)}
+  }
+}
+
+/* --- obnova z Drive --- */
+let pendingRestore=null;
+async function driveRestoreForm(){
+  if(!GOOGLE_CLIENT_ID){toast('Propojení s Googlem zatím není nastavené',4500);return}
+  openSheet(`<h2>☁️ Obnovit z Google Drive</h2><p class="meta">Hledám zálohu na vašem Google Drive…</p>`);
+  try{
+    const q=encodeURIComponent(`name='${DRIVE_BACKUP_NAME}'`);
+    const list=await googleJson(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id,name,modifiedTime)`,{},true);
+    const f=list.files&&list.files[0];
+    if(!f){openSheet(`<h2>☁️ Obnovit z Google Drive</h2>
+      <p>Na tomto Google účtu žádná záloha aplikace není. Zkontrolujte, že jste přihlášená
+      ke správnému účtu, nebo zálohu nejdřív zapněte na původním telefonu.</p>
+      <div class="btnrow"><button class="btn ghost" onclick="closeSheet()">Zpět</button></div>`);return}
+    const r=await googleFetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`,{},true);
+    if(!r.ok)throw new Error('Stažení zálohy se nepovedlo ('+r.status+')');
+    const blob=await r.json();
+    if(blob.magic!=='salon-eva-zaloha-v1')throw new Error('Soubor na Drive není záloha této aplikace');
+    pendingRestore=blob;
+    const when=blob.exportedAt?new Date(blob.exportedAt).toLocaleString('cs-CZ')
+      :(f.modifiedTime?new Date(f.modifiedTime).toLocaleString('cs-CZ'):'neznámé datum');
+    openSheet(`<h2>☁️ Obnovit z Google Drive</h2>
+    <p>Záloha z <b>${esc(when)}</b>. Zadejte heslo zálohy – data se nejdřív jen ukážou,
+    nic se zatím nepřepíše.</p>
+    <label>Heslo zálohy</label><input type="password" id="grPass" autocomplete="off">
+    <div class="btnrow"><button class="btn primary" onclick="driveRestoreDecrypt()">Otevřít zálohu</button>
+    <button class="btn ghost" onclick="closeSheet()">Zpět</button></div>`);
+  }catch(e){
+    console.error(e);
+    openSheet(`<h2>☁️ Obnovit z Google Drive</h2><p>Obnova se nepovedla: ${esc(e.message)}</p>
+    <div class="btnrow"><button class="btn ghost" onclick="closeSheet()">Zpět</button></div>`);
+  }
+}
+async function driveRestoreDecrypt(){
+  const pass=$('#grPass').value;
+  if(!pass||!pendingRestore){toast('Zadejte heslo zálohy');return}
+  try{
+    const key=await deriveKey(pass,unb64(pendingRestore.salt));
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(pendingRestore.iv)},key,unb64(pendingRestore.data));
+    const data=JSON.parse(new TextDecoder().decode(plain));
+    pendingRestore.data=data;
+    const st=data.state||{};
+    openSheet(`<h2>☁️ Záloha otevřena</h2>
+    <p>Záloha z <b>${esc(new Date(data.exportedAt).toLocaleString('cs-CZ'))}</b> obsahuje
+    ${(st.appointments||[]).length} objednávek, ${(st.diary||[]).length} položek deníku a statistiky
+    a ${(st.services||[]).length} služeb v ceníku.</p>
+    <p class="meta">Obnova přepíše současná data v tomto telefonu. Certifikát EET v záloze není –
+    po obnově ho přidejte znovu průvodcem v nastavení.</p>
+    <div class="btnrow"><button class="btn danger" onclick="driveRestoreApply()">Přepsat data zálohou</button>
+    <button class="btn ghost" onclick="closeSheet()">Zpět</button></div>`);
+  }catch(e){
+    console.error(e);toast('Špatné heslo zálohy',5000);
+  }
+}
+async function driveRestoreApply(){
+  if(!pendingRestore||!pendingRestore.data)return;
+  const keepGoogle=S.google;
+  S=pendingRestore.data.state;migrateState();
+  if(!S.google||!S.google.enabled)S.google=keepGoogle; // nastavení zálohy tohoto telefonu zůstává
+  audit('google-zaloha-obnovena',pendingRestore.data.exportedAt);
+  pendingRestore=null;
+  await saveState();closeSheet();show('dnes');toast('Data obnovena z Google Drive ✓');
+}
+
+/* --- export do Google Sheets --- */
+function sheetRows(inDiary){
+  const rows=[['datum','čas','klientka','služba','částka (Kč)','platba','EET POK','poznámka']];
+  S.diary.filter(d=>d.inDiary===inDiary).sort((x,y)=>x.at.localeCompare(y.at)).forEach(d=>{
+    const dt=new Date(d.at);
+    rows.push([d.day,pad(dt.getHours())+':'+pad(dt.getMinutes()),d.name,d.service,d.amount,
+      METHOD_LABEL[d.method]||'',d.eet?.pok||'',d.note||''])});
+  return rows;
+}
+async function exportSheets(){
+  if(!GOOGLE_CLIENT_ID){toast('Propojení s Googlem zatím není nastavené',4500);return}
+  toast('Exportuji do Google tabulky…');
+  try{
+    let id=S.google.sheetId,url=S.google.sheetUrl;
+    const write=async(sheetId)=>{
+      await googleJson(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values:batchClear`,
+        {method:'POST',headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({ranges:['Deník','Statistika']})},true);
+      await googleJson(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values:batchUpdate`,
+        {method:'POST',headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({valueInputOption:'RAW',data:[
+           {range:'Deník!A1',values:sheetRows(true)},
+           {range:'Statistika!A1',values:sheetRows(false)}]})},true);
+    };
+    if(id){
+      try{await write(id)}
+      catch(e){id=null} // tabulka mezitím zmizela – vytvoří se nová
+    }
+    if(!id){
+      const created=await googleJson('https://sheets.googleapis.com/v4/spreadsheets',
+        {method:'POST',headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({properties:{title:'Objednávky a platby – deník'},
+           sheets:[{properties:{title:'Deník'}},{properties:{title:'Statistika'}}]})},true);
+      id=created.spreadsheetId;url=created.spreadsheetUrl||('https://docs.google.com/spreadsheets/d/'+id);
+      await write(id);
+    }
+    S.google.sheetId=id;S.google.sheetUrl=url;S.google.lastSheetExport=new Date().toISOString();
+    audit('export-sheets',id);await saveStateQuiet();render();
+    toast('Deník exportován do Google tabulky ✓',4500);
+  }catch(e){
+    console.error(e);toast('Export se nepovedl: '+e.message,6000);
+  }
 }
 
 /* ---------- PWA: instalace + update bar (vzor ostatních aplikací) ---------- */
@@ -1058,6 +1352,7 @@ if('serviceWorker' in navigator&&location.protocol.startsWith('http')){
   if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
   show('dnes');
   processQueue(false);
+  scheduleDriveBackup(1500);
 })();
 </script>
 </body>
