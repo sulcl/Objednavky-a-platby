@@ -1,6 +1,6 @@
 # Objednávky a platby
 
-Pilotní verze 0.9.0 – EET, deník a statistika pro drobné podnikatele ve službách.
+Pilotní verze 0.9.1 – EET, deník a statistika pro drobné podnikatele ve službách.
 
 - Rychlý zápis: stačí částka, služba i jméno jsou nepovinné. Jedním tlačítkem do EET + peněžního deníku, druhým jen do statistiky.
 - Přehledy za den/týden/měsíc/rok, peněžní deník pro finanční úřad, exporty CSV a do Google tabulky.

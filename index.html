@@ -127,7 +127,7 @@ h2.doneHead{color:var(--muted);font-size:16.5px;margin-top:24px}
 </style>
 </head>
 <body>
-<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">EET, deník a statistika · pilotní verze 0.9.0</div></header>
+<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">EET, deník a statistika · pilotní verze 0.9.1</div></header>
 <div id="prodBanner">⚠️ OSTRÝ REŽIM EET – tržby se evidují doopravdy</div>
 <div id="testBanner">🧪 TESTOVACÍ REŽIM EET – nic se neeviduje</div>
 <div id="updateBar"><span>✨ Nová verze aplikace je připravená.</span><button class="btn small" id="updateBtn">Aktualizovat</button></div>
@@ -148,7 +148,7 @@ h2.doneHead{color:var(--muted);font-size:16.5px;margin-top:24px}
 //# sourceMappingURL=forge.min.js.map</script>
 <script>
 'use strict';
-const APP_VERSION='0.9.0';
+const APP_VERSION='0.9.1';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
@@ -323,7 +323,7 @@ function apptCard(a){
     const locked=d&&d.eet&&d.eet.pok;
     h+=`<div class="btnrow">
       ${a.status==='zaplaceno'?`<button class="btn ghost small" onclick="receipt('${a.id}')">🧾 Účtenka</button>`:''}
-      ${locked?'<span class="badge ok">🔒 částka zamčená (EET)</span>':''}
+      ${locked?'<span class="badge ok">🔒 částka a datum zamčené (EET)</span>':''}
       <button class="btn ghost small" onclick="changeFormAppt('${a.id}')">Upravit</button>
       ${d&&d.eet&&d.eet.queued?'<span class="badge due">EET ve frontě</span>':''}</div>`;
   }
@@ -390,6 +390,7 @@ function apptForm(id){
   <button class="btn ghost" onclick="closeSheet()">Zpět</button></div>`);
 }
 async function saveAppt(id){
+  if(id&&isLocked(diaryOf(id))){toast('Položka už odešla do EET – částka a datum jsou zamčené, upravte ji přes Přehled',5500);return}
   const name=$('#fName').value.trim();if(!name){toast('Vyplňte prosím jméno klientky');return}
   const data={name,phone:$('#fPhone').value.trim(),service:$('#fService').value||'Služba',
     price:Math.max(0,parseFloat($('#fPrice').value)||0),day:$('#fDay').value||todayKey(),
@@ -408,7 +409,8 @@ async function delAppt(id){
 
 /* ---------- Vyřízení (0.5.0) ----------
    Zásada: měnit jde všechno, co ještě nebylo odesláno do EET.
-   Položka s POK je zamčená (jen poznámka a účtenka). Zápis do deníku / EET
+   Položka s POK má zamčené vše, co odešlo do EET (částka, datum a čas tržby);
+   editovat jde jen jméno, služba, platba a poznámka. Zápis do deníku / EET
    nikdy neproběhne jedním klepnutím – vždy přes potvrzovací krok. */
 const diaryOf=apptId=>S.diary.find(d=>d.apptId===apptId);
 const isLocked=d=>!!(d&&d.eet&&d.eet.pok);
@@ -539,7 +541,7 @@ function svcPick(id,name){
   const st=pickerState[id];if(!st)return;st.selected=name;
   const sv=S.services.find(x=>x.name===name);
   const price=document.getElementById(st.priceId);
-  if(sv&&price&&!(price.dataset.manual==='1'&&parseFloat(price.value)>0))price.value=sv.price;
+  if(sv&&price&&!price.disabled&&!(price.dataset.manual==='1'&&parseFloat(price.value)>0))price.value=sv.price;
   refreshPicker(id);
   if(svcOverlayId===id)closeSvcPicker();
 }
@@ -565,7 +567,7 @@ const segValue=id=>document.querySelector('#'+id+' button.on')?.dataset.m||'hoto
 /* ---------- Zápis (0.8.0, feedback Evy) ----------
    Eva objednávky nepotřebuje (papírový kalendář), hlavní účel je rychlý zápis
    do EET + deníku, nebo jen do statistiky. Povinná je jen částka; jméno,
-   služba i datum jsou předvyplněné / volitelné a vše jde později upravit. */
+   služba i datum jsou předvyplněné / volitelné; po odeslání do EET jsou částka a datum zamčené. */
 let zapisMsg=null;
 const nowLocalInput=()=>{const d=new Date();
   return dayKey(d)+'T'+pad(d.getHours())+':'+pad(d.getMinutes())};
@@ -604,7 +606,7 @@ function renderZapis(){
   <div class="btnrow" style="flex-direction:column;margin:0">
     <button class="btn zapisBtn" id="zStatBtn" onclick="zapisStat()">Jen do statistiky (bez EET)</button>
   </div>
-  <p class="small">Stačí vyplnit částku. Jméno, službu i datum jde doplnit nebo změnit i později
+  <p class="small">Stačí vyplnit částku. Jméno a službu jde doplnit i později, datum do odeslání do EET
   v Přehledu – po odeslání do EET už nejde změnit jen částka.</p>
   </div>`;
   const q=S.eetQueue.filter(x=>x.status==='ceka');
@@ -684,7 +686,7 @@ function confirmDiary(p){
     <div class="meta">${cert?(prod?'Odešle se do EET – ostrý režim.':'Odešle se do EET – testovací režim (Playground).')
       :'EET zatím není nastavené – zapíše se jen do deníku a do EET se odešle po jeho nastavení.'}</div>
   </div>
-  <p class="meta">Po odeslání do EET už nepůjde změnit částka ani položku přesunout do statistiky. Jméno, službu a datum upravit půjde – záznam v EET se tím ale nemění.</p>
+  <p class="meta">Po odeslání do EET už nepůjde změnit částka ani datum a čas tržby, ani položku přesunout do statistiky. Jméno, službu, platbu a poznámku upravit půjde – ty se do EET neposílají.</p>
   <div style="margin-top:auto"><div class="btnrow"><button class="btn ok confirmEet" id="confirmEetBtn" disabled onclick="applyDiary()">${cert?'Odeslat do EET':'Zapsat do deníku'}</button></div>
   <div class="btnrow"><button class="btn ghost backSafe" id="confirmBackBtn" onclick="sheetBack()">← Zpět – nic neodesílat</button></div></div></div>`);
   /* Systémové Zpět i vnitřní tlačítko Zpět dělají totéž: z potvrzení
@@ -695,6 +697,7 @@ function confirmDiary(p){
 }
 async function applyDiary(){
   const p=pendingDiary;if(!p)return;pendingDiary=null;
+  if(isLocked(diaryOf(p.apptId))){toast('Položka už odešla do EET – částka a datum jsou zamčené',5500);return}
   const a=S.appointments.find(x=>x.id===p.apptId);
   if(!guardChange(a)){closeSheet();render();return}
   const oldStatus=a.status;
@@ -763,6 +766,7 @@ async function closeAppt(id,status){
 /* Výsledky mimo deník (statistika / zrušeno / nedostavila se / zpět k vyřízení).
    Vše vratné, dokud položka nemá POK; fronta EET se vždy zruší. */
 async function applyOutcome(a,status,{service,price,note,name,at:atOverride}){
+  if(isLocked(diaryOf(a.id))){toast('Položka už odešla do EET – částka a datum jsou zamčené',5500);return}
   const oldStatus=a.status;
   if(name!==undefined)a.name=name;
   a.service=service;a.price=price;a.status=status;
@@ -791,10 +795,13 @@ async function applyOutcome(a,status,{service,price,note,name,at:atOverride}){
   audit('zmena-vyrizeni',`${a.name||'bez jména'} ${kc(price)} ${oldStatus} → ${status}${note?' ('+note+')':''}`);
   await saveState();closeSheet();render();
 }
-/* Úprava položky (0.8.0): jméno, služba, datum/čas, platba, poznámka i
-   zařazení jdou měnit i po odeslání do EET. Jediné zamčené po POK je částka
-   a přesun z deníku do statistiky / smazání; úpravy jsou jen v aplikaci,
-   záznam v EET se nemění. Vše se zapisuje do auditu. */
+/* Úprava položky (0.9.1, připomínka Luďka): po odeslání do EET (POK) jsou
+   zamčené všechny údaje obsažené v EET zprávě – částka, datum a čas tržby
+   (jednotka/pokladna/pořadové číslo/POK se v aplikaci stejně editovat
+   nedají) – a přesun z deníku do statistiky / smazání. Editovat dál jde
+   jen to, co se do EET neposílá: jméno, služba, platba, poznámka.
+   Guard je i v kódu (changeOutcome/applyDiary/applyOutcome/saveAppt),
+   ne jen skrytí polí. Vše se zapisuje do auditu. */
 function changeFormAppt(id,prefill){
   const a=S.appointments.find(x=>x.id===id);
   const d=diaryOf(id);
@@ -810,15 +817,16 @@ function changeFormAppt(id,prefill){
   openSheet(`<h2>Upravit položku</h2>
   <p class="meta">Teď: <b>${STATUS_LABEL[a.status]||'k vyřízení'}</b>${queued?' · EET ve frontě (ještě neodesláno, měnit jde vše)':''}.</p>
   ${locked?`<div class="lockbox">🔒 Položka už byla odeslána do EET (${d.eet.env==='production'?'ostrý režim':'testovací režim'}).
-    Částka ${kc(d.amount)} a zařazení v deníku už změnit nejdou. Jméno, službu, datum, platbu i poznámku
-    upravit jde – <b>úpravy jsou jen v aplikaci, záznam v EET se nemění</b>.<br>
+    Částka a datum jsou zamčené, protože odešly do EET. Jméno, službu, platbu a poznámku můžete upravit –
+    ty se do EET neposílají.<br>
     <span class="meta">POK: ${esc(d.eet.pok)}</span></div>`:''}
   <label>Jméno klientky (nepovinné)</label><input id="chName" value="${esc(name)}" placeholder="bez jména" autocomplete="off">
   <label>Služba (nepovinné)</label>${svcPickerHtml('chService',service,'chPrice',{allowOther:true,emptyLabel:'Bez služby'})}
   <label>Částka (Kč)${locked?' – zamčená po odeslání do EET':''}</label>
   <input id="chPrice" type="number" inputmode="decimal" min="0" step="1" value="${price}" ${locked?'disabled':''}
     oninput="this.dataset.manual=this.value?'1':''">
-  <label>Datum a čas</label><input id="chAt" type="datetime-local" value="${localInputValue(at)}">
+  <label>Datum a čas${locked?' – zamčené po odeslání do EET':''}</label>
+  <input id="chAt" type="datetime-local" value="${localInputValue(at)}" ${locked?'disabled':''}>
   <label>Způsob platby</label>${methodSeg('chMethod',method)}
   <label>Poznámka (nepovinná)</label><input id="chNote" placeholder="jen když chcete" value="${esc(note)}">
   <div class="btnrow" style="flex-direction:column">
@@ -847,9 +855,9 @@ async function changeOutcome(id,outcome){
     service:$('#chService').value||'',
     price:locked?d.amount:Math.max(0,parseFloat($('#chPrice').value)||0),
     note:$('#chNote').value.trim(),method:segValue('chMethod'),
-    at:atVal?new Date(atVal).toISOString():(d?.at||new Date().toISOString())};
+    at:locked?d.at:(atVal?new Date(atVal).toISOString():(d?.at||new Date().toISOString()))};
   if(locked&&outcome!=='uprava'){
-    toast('Po odeslání do EET nejde položku přesunout ani smazat – upravit jde jméno, služba a datum',5500);return;
+    toast('Po odeslání do EET nejde položku přesunout ani smazat – částka a datum jsou zamčené',5500);return;
   }
   if(outcome==='zaplaceno'){
     if(!(data.price>0)){toast('Vyplňte prosím částku');return}
@@ -863,9 +871,10 @@ async function changeOutcome(id,outcome){
       return;
     }
     a.name=data.name;a.service=data.service;
-    if(!locked)a.price=data.price;
-    const ad=new Date(data.at);a.day=dayKey(ad);a.time=pad(ad.getHours())+':'+pad(ad.getMinutes());
-    if(d){d.name=data.name;d.service=data.service;d.note=data.note;d.at=data.at;d.day=entryDay(d);
+    if(!locked){a.price=data.price;
+      const ad=new Date(data.at);a.day=dayKey(ad);a.time=pad(ad.getHours())+':'+pad(ad.getMinutes())}
+    if(d){d.name=data.name;d.service=data.service;d.note=data.note;
+      if(!locked){d.at=data.at;d.day=entryDay(d)}
       if(d.inDiary)d.method=data.method;
       if(!locked)d.amount=data.price}
     audit(locked?'uprava-po-eet':'uprava-polozky',
