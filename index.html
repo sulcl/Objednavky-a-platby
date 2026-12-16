@@ -58,7 +58,7 @@ input,select,textarea{width:100%;padding:13px;border:1.5px solid var(--line);bor
 textarea{min-height:64px}
 .sheet{position:fixed;inset:0;z-index:40;background:rgba(50,30,20,.45);display:none;align-items:flex-end}
 .sheet.open{display:flex}
-.sheet .box{background:var(--bg);width:100%;max-width:640px;margin:0 auto;max-height:92dvh;overflow:auto;border-radius:20px 20px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
+.sheet .box{background:var(--bg);width:100%;max-width:640px;margin:0 auto;max-height:92dvh;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;border-radius:20px 20px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
 .sheet h2{margin-top:0}
 .sum{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px dashed var(--line)}
 .sum b{white-space:nowrap}
@@ -85,9 +85,28 @@ input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;accent-color:var(--acc
 .lockbox{background:#efe4da;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:12px 0}
 .errbox{background:#f7e3e0;border:1px solid var(--bad);border-radius:12px;padding:12px 14px;margin:12px 0}
 .warnbox{background:var(--warnbg);border:1px solid var(--warn);border-radius:12px;padding:12px 14px;margin:12px 0}
+body.locked{overflow:hidden}
 .svcPicker{margin:0}
-.svcSearch{margin:0 0 8px}
-.svcList{max-height:296px;overflow:auto;border:1.5px solid var(--line);border-radius:12px;background:#fff;-webkit-overflow-scrolling:touch}
+.svcChips{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 9px}
+.svcChip{border:1.5px solid var(--line);background:#fff;border-radius:99px;padding:10px 14px;font-size:15.5px;font-family:inherit;color:var(--ink);cursor:pointer;min-height:44px}
+.svcChip b{color:var(--accent2)}
+.svcChip.sel{background:#e2efe4;border-color:var(--ok);font-weight:700}
+.svcField{width:100%;display:flex;align-items:center;gap:10px;padding:15px 14px;border:1.5px solid var(--line);border-radius:12px;background:#fff;font-size:17px;font-family:inherit;color:var(--ink);text-align:left;cursor:pointer;min-height:56px}
+.svcField .grow{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.svcField .chev{color:var(--muted);font-size:20px;flex:0 0 auto}
+.svcField .ph{color:var(--muted)}
+/* Výběr služby je celoobrazovkový panel s vlastním scrollem (0.9.0):
+   dřív byl seznam vložený do stránky (max-height) a chytál gesto –
+   scrollování stránky se na něm zadrhávalo. Teď stránka pod panelem
+   vůbec nescrolluje (body.locked + overscroll-behavior) a seznam
+   scrolluje plynule přes celou výšku displeje. */
+#svcOverlay{position:fixed;inset:0;z-index:70;background:var(--bg);display:none;flex-direction:column}
+#svcOverlay.open{display:flex}
+.svcOvHead{flex:0 0 auto;padding:14px 16px 10px;background:var(--bg);border-bottom:1px solid var(--line);max-width:640px;width:100%;margin:0 auto}
+.svcOvHead .row h2{margin:0;flex:1}
+.svcOvClose{flex:0 0 auto;width:48px;height:48px;border-radius:50%;border:1.5px solid var(--line);background:#fff;font-size:20px;cursor:pointer;color:var(--ink)}
+.svcSearch{margin:10px 0 0}
+.svcList{flex:1;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;background:#fff;max-width:640px;width:100%;margin:0 auto;padding-bottom:env(safe-area-inset-bottom)}
 .svcHead{position:sticky;top:0;background:#efe4da;color:var(--accent2);font-size:13.5px;font-weight:700;padding:7px 12px;z-index:1}
 .svcRow{display:flex;align-items:stretch;border-bottom:1px solid var(--line)}
 .svcRow:last-child{border-bottom:0}
@@ -108,7 +127,7 @@ h2.doneHead{color:var(--muted);font-size:16.5px;margin-top:24px}
 </style>
 </head>
 <body>
-<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">EET, deník a statistika · pilotní verze 0.8.0</div></header>
+<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">EET, deník a statistika · pilotní verze 0.9.0</div></header>
 <div id="prodBanner">⚠️ OSTRÝ REŽIM EET – tržby se evidují doopravdy</div>
 <div id="testBanner">🧪 TESTOVACÍ REŽIM EET – nic se neeviduje</div>
 <div id="updateBar"><span>✨ Nová verze aplikace je připravená.</span><button class="btn small" id="updateBtn">Aktualizovat</button></div>
@@ -120,6 +139,7 @@ h2.doneHead{color:var(--muted);font-size:16.5px;margin-top:24px}
   <button data-v="nastaveni"><span class="ic">⚙️</span>Nastavení</button>
 </nav>
 <div class="sheet" id="sheet"><div class="box" id="sheetBox"></div></div>
+<div id="svcOverlay" role="dialog" aria-label="Vybrat službu z ceníku"></div>
 <div class="toast" id="toast"></div>
 <div id="printArea"></div>
 
@@ -128,7 +148,7 @@ h2.doneHead{color:var(--muted);font-size:16.5px;margin-top:24px}
 //# sourceMappingURL=forge.min.js.map</script>
 <script>
 'use strict';
-const APP_VERSION='0.8.0';
+const APP_VERSION='0.9.0';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
@@ -213,17 +233,65 @@ async function saveState(){await idbPut('kv','state',S);scheduleDriveBackup()}
 async function saveStateQuiet(){await idbPut('kv','state',S)}
 function audit(action,detail){S.audit.push({at:new Date().toISOString(),action,detail})}
 
-/* ---------- Navigation / sheets ---------- */
+/* ---------- Navigace a systémové tlačítko Zpět (0.9.0) ----------
+   Vrstvy nad hlavní obrazovkou (Zápis): záložka (Přehled/Ceník/Nastavení),
+   panel (sheet, vč. kroku potvrzení) a výběr služby. Každá vrstva má
+   jeden záznam v historii; Zpět zavře nejvrchnější vrstvu, z kroku
+   potvrzení vrátí na formulář a teprve na Zápisu aplikaci opustí.
+   Záznamy se nepřidávají za drobné kroky a přepínání záložek vrstvu
+   jen přepíše (žádné cyklování záložek tlačítkem Zpět). Zavření vrstvy
+   tlačítkem v aplikaci záznam historie nemaže – při příštím Zpět se
+   takový „prázdný“ záznam sám přeskočí (popstate níže), takže uživatel
+   nikdy neuvízne ani nemusí mačkat Zpět dvakrát. */
 let view='zapis',selDay=todayKey(),period='den';
-function show(v){if(v!=='zapis')zapisMsg=null;view=v;document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));render()}
-$('#nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(b.dataset.v)});
-function openSheet(html){$('#sheetBox').innerHTML=html;$('#sheet').classList.add('open');$('#sheetBox').scrollTop=0}
+const navStack=[];let histDepth=0;
+try{history.replaceState({depth:0},'');if('scrollRestoration' in history)history.scrollRestoration='manual'}catch(e){}
+function navPush(layer){navStack.push(layer);
+  if(histDepth<navStack.length){try{history.pushState({depth:navStack.length},'')}catch(e){}histDepth=navStack.length}}
+function navRemove(type){for(let i=navStack.length-1;i>=0;i--)if(navStack[i].type===type){navStack.splice(i,1);return null}return null}
+const navTop=type=>{for(let i=navStack.length-1;i>=0;i--)if(navStack[i].type===type)return navStack[i];return null};
+function syncBodyLock(){document.body.classList.toggle('locked',
+  $('#sheet').classList.contains('open')||$('#svcOverlay').classList.contains('open'))}
+window.addEventListener('popstate',e=>{
+  const target=(e.state&&typeof e.state.depth==='number')?e.state.depth:0;
+  histDepth=target;
+  if(target>=navStack.length){history.back();return} /* záznam po vrstvě zavřené v aplikaci – přeskočit dál zpět */
+  while(navStack.length>target){
+    const layer=navStack[navStack.length-1];
+    const r=layer.back();
+    if(r==='stay'){ /* krok uvnitř panelu: vrstva zůstává, obnovit její záznam */
+      try{history.pushState({depth:navStack.length},'')}catch(err){}histDepth=navStack.length;break}
+    if(navStack[navStack.length-1]===layer)navStack.pop();
+  }
+});
+function showRaw(v){if(v!=='zapis')zapisMsg=null;view=v;
+  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));render()}
+function show(v){
+  if(v==='zapis')navRemove('view');
+  else if(!navTop('view'))navPush({type:'view',back:()=>{showRaw('zapis');return 'gone'}});
+  showRaw(v);
+}
+$('#nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b.dataset.v!==view)show(b.dataset.v)});
+function openSheet(html){
+  const wasOpen=$('#sheet').classList.contains('open');
+  $('#sheetBox').innerHTML=html;$('#sheet').classList.add('open');$('#sheetBox').scrollTop=0;
+  if(!wasOpen)navPush({type:'sheet',stepBack:null,back:sheetLayerBack});
+  else{const l=navTop('sheet');if(l)l.stepBack=null}
+  syncBodyLock();
+}
+function sheetLayerBack(){
+  const l=navTop('sheet');
+  if(l&&l.stepBack){const sb=l.stepBack;l.stepBack=null;return sb()}
+  closeSheet();return 'gone';
+}
+/* Vnitřní tlačítko Zpět v kroku potvrzení – totéž co systémové Zpět. */
+function sheetBack(){sheetLayerBack()}
 let receiptApptId=null;
-function closeSheet(){$('#sheet').classList.remove('open');receiptApptId=null;
+function closeSheet(){navRemove('sheet');$('#sheet').classList.remove('open');receiptApptId=null;syncBodyLock();
   /* Rozpracovaný zápis, který neprošel potvrzením, po sobě uklidí. */
   if(pendingDiary&&pendingDiary.draftId){const id=pendingDiary.draftId;pendingDiary=null;
     S.appointments=S.appointments.filter(x=>x.id!==id);saveStateQuiet();if(view==='zapis')render()}}
-$('#sheet').addEventListener('click',e=>{if(e.target.id==='sheet')closeSheet()});
+$('#sheet').addEventListener('click',e=>{if(e.target.id==='sheet')sheetBack()});
 function render(){
   $('#prodBanner').style.display=S.settings.eetEnv==='production'?'block':'none';
   $('#testBanner').style.display=S.settings.demoMode?'block':'none';
@@ -377,14 +445,58 @@ function countUse(serviceName){
   if(sv){sv.uses=(sv.uses||0)+1;sv.lastUsed=new Date().toISOString()}
 }
 let pickerState={};
+let svcOverlayId=null;
+/* Rychlé čipy: oblíbené + nejčastější (max 6) jdou vybrat jedním klepnutím
+   bez otevírání ceníku; celý ceník (47 položek) se otevírá jako
+   celoobrazovkový panel s vlastním plynulým scrollem – žádný vložený
+   seznam, který by chytál scrollování stránky (výtka 16. 12. 2026). */
+function svcQuickList(){
+  const seen=new Set(),out=[];
+  for(const sv of[...favServices(),...topServices()]){
+    if(seen.has(sv.name))continue;seen.add(sv.name);out.push(sv);
+    if(out.length>=6)break;
+  }
+  return out;
+}
+function svcPickerInner(id){
+  const st=pickerState[id];
+  const quick=svcQuickList();
+  const sel=S.services.find(x=>x.name===st.selected);
+  let h='';
+  if(quick.length)h+=`<div class="svcChips">${quick.map(sv=>
+    `<button type="button" class="svcChip ${st.selected===sv.name?'sel':''}" data-svc="${esc(sv.name)}"
+      onclick="svcPick('${id}',this.dataset.svc)">${sv.fav?'★ ':''}${esc(sv.name)} <b>${kc(sv.price)}</b></button>`).join('')}</div>`;
+  h+=`<button type="button" class="svcField" id="${id}Field" onclick="openSvcPicker('${id}')">
+    <span class="grow">${st.selected?esc(st.selected)+(sel?` <span class="meta">· ${kc(sel.price)}</span>`:'')
+      :`<span class="ph">${esc(st.emptyLabel)} – vybrat z ceníku</span>`}</span>
+    <span class="chev">›</span></button>
+  <input type="hidden" id="${id}" value="${esc(st.selected)}">`;
+  return h;
+}
 function svcPickerHtml(id,selected,priceId,opts={}){
   pickerState[id]={selected:selected||'',priceId,query:'',allowOther:!!opts.allowOther,emptyLabel:opts.emptyLabel||'Jiná služba…'};
-  return `<div class="svcPicker">
-  <input class="svcSearch" id="${id}Search" type="search" placeholder="🔎 Hledat službu…" autocomplete="off"
-    oninput="svcSearch('${id}',this.value)">
-  <div class="svcList" id="${id}List" ${opts.listHeight?`style="max-height:${opts.listHeight}px"`:''}>${svcListHtml(id)}</div>
-  <input type="hidden" id="${id}" value="${esc(selected||'')}"></div>`;
+  return `<div class="svcPicker" id="${id}Wrap">${svcPickerInner(id)}</div>`;
 }
+function refreshPicker(id){
+  const wrap=document.getElementById(id+'Wrap');
+  if(wrap)wrap.innerHTML=svcPickerInner(id);
+}
+function openSvcPicker(id){
+  const st=pickerState[id];if(!st)return;
+  st.query='';svcOverlayId=id;
+  const ov=$('#svcOverlay');
+  ov.innerHTML=`<div class="svcOvHead"><div class="row"><h2>Vybrat službu</h2>
+    <button type="button" class="svcOvClose" aria-label="Zavřít výběr služby" onclick="closeSvcPicker()">✕</button></div>
+    <input class="svcSearch" id="${id}Search" type="search" placeholder="🔎 Hledat službu…" autocomplete="off"
+      oninput="svcSearch('${id}',this.value)"></div>
+  <div class="svcList" id="${id}List">${svcListHtml(id)}</div>`;
+  ov.classList.add('open');syncBodyLock();
+  navPush({type:'picker',back:()=>{closeSvcPickerRaw();return 'gone'}});
+}
+function closeSvcPickerRaw(){
+  svcOverlayId=null;$('#svcOverlay').classList.remove('open');$('#svcOverlay').innerHTML='';syncBodyLock();
+}
+function closeSvcPicker(){navRemove('picker');closeSvcPickerRaw()}
 function svcRowHtml(id,sv,selected){
   const sel=selected===sv.name;
   return `<div class="svcRow ${sel?'sel':''}">
@@ -410,13 +522,13 @@ function svcListHtml(id){
       <button type="button" class="svcPick" data-svc="${esc(st.selected)}" onclick="svcPick('${id}',this.dataset.svc)">
       <span class="svcCheck">✓</span><span class="grow">${esc(st.selected)}</span></button></div>`;
   }
+  if(st.allowOther)h+=`<div class="svcRow ${st.selected===''?'sel':''}">
+    <button type="button" class="svcPick" onclick="svcPick('${id}','')">
+    <span class="svcCheck">${st.selected===''?'✓':''}</span><span class="grow">${esc(st.emptyLabel)}</span></button></div>`;
   const fav=favServices(),top=topServices();
   if(fav.length)h+=`<div class="svcHead">★ Oblíbené</div>`+fav.map(sv=>svcRowHtml(id,sv,st.selected)).join('');
   if(top.length)h+=`<div class="svcHead">Nejčastější</div>`+top.map(sv=>svcRowHtml(id,sv,st.selected)).join('');
   h+=`<div class="svcHead">Vše</div>`+svcAlpha(S.services).map(sv=>svcRowHtml(id,sv,st.selected)).join('');
-  if(st.allowOther)h+=`<div class="svcRow ${st.selected===''?'sel':''}">
-    <button type="button" class="svcPick" onclick="svcPick('${id}','')">
-    <span class="svcCheck">${st.selected===''?'✓':''}</span><span class="grow">${esc(st.emptyLabel)}</span></button></div>`;
   return h;
 }
 function svcSearch(id,q){
@@ -425,17 +537,17 @@ function svcSearch(id,q){
 }
 function svcPick(id,name){
   const st=pickerState[id];if(!st)return;st.selected=name;
-  const hidden=document.getElementById(id);if(hidden)hidden.value=name;
   const sv=S.services.find(x=>x.name===name);
   const price=document.getElementById(st.priceId);
   if(sv&&price&&!(price.dataset.manual==='1'&&parseFloat(price.value)>0))price.value=sv.price;
-  const list=document.getElementById(id+'List');if(list)list.innerHTML=svcListHtml(id);
+  refreshPicker(id);
+  if(svcOverlayId===id)closeSvcPicker();
 }
 async function toggleFav(svcId,pickerId){
   const sv=S.services.find(x=>x.id===svcId);if(!sv)return;
   sv.fav=!sv.fav;
   await saveState();
-  if(pickerId){const list=document.getElementById(pickerId+'List');if(list)list.innerHTML=svcListHtml(pickerId)}
+  if(pickerId){const list=document.getElementById(pickerId+'List');if(list)list.innerHTML=svcListHtml(pickerId);refreshPicker(pickerId)}
   else render();
 }
 function methodSeg(id,selected){
@@ -474,7 +586,7 @@ function renderZapis(){
   <input class="amountInput" id="zAmount" type="number" inputmode="decimal" min="0" step="1"
     placeholder="0" autocomplete="off" oninput="this.dataset.manual=this.value?'1':''">
   <label>Služba (nepovinné – výběr doplní cenu, ručně zadaná částka má přednost)</label>
-  ${svcPickerHtml('zService','','zAmount',{allowOther:true,emptyLabel:'Bez služby',listHeight:190})}
+  ${svcPickerHtml('zService','','zAmount',{allowOther:true,emptyLabel:'Bez služby'})}
   <label>Jméno klientky (nepovinné)</label>
   <input id="zName" placeholder="bez jména" autocomplete="off">
   <label>Datum a čas</label>
@@ -559,6 +671,7 @@ function settleReview(id){
 let pendingDiary=null;
 function confirmDiary(p){
   pendingDiary=p;
+  const fromSheet=$('#sheet').classList.contains('open');
   const a=S.appointments.find(x=>x.id===p.apptId);
   const cert=!!S.settings.cert,prod=S.settings.eetEnv==='production';
   openSheet(`<div style="min-height:64dvh;display:flex;flex-direction:column"><h2>Zkontrolujte před zápisem</h2>
@@ -573,7 +686,11 @@ function confirmDiary(p){
   </div>
   <p class="meta">Po odeslání do EET už nepůjde změnit částka ani položku přesunout do statistiky. Jméno, službu a datum upravit půjde – záznam v EET se tím ale nemění.</p>
   <div style="margin-top:auto"><div class="btnrow"><button class="btn ok confirmEet" id="confirmEetBtn" disabled onclick="applyDiary()">${cert?'Odeslat do EET':'Zapsat do deníku'}</button></div>
-  <div class="btnrow"><button class="btn ghost backSafe" id="confirmBackBtn" onclick="pendingDiary.back()">← Zpět – nic neodesílat</button></div></div></div>`);
+  <div class="btnrow"><button class="btn ghost backSafe" id="confirmBackBtn" onclick="sheetBack()">← Zpět – nic neodesílat</button></div></div></div>`);
+  /* Systémové Zpět i vnitřní tlačítko Zpět dělají totéž: z potvrzení
+     zpět na formulář (settle/úprava), ze zápisu panel zavřít a uklidit draft. */
+  const layer=navTop('sheet');
+  if(layer)layer.stepBack=()=>{p.back();return fromSheet?'stay':'gone'};
   setTimeout(()=>{const b=$('#confirmEetBtn');if(b)b.disabled=false},700);
 }
 async function applyDiary(){
@@ -1385,7 +1502,9 @@ function eetGuide(){
   const st=S.settings;
   openSheet(`<h2>🧭 Průvodce přidáním klíče EET</h2>
   <p class="meta">Certifikát a evidenční jednotka se zakládají v <b>DIS+</b> na portálu MOJE daně
-  (ne v aplikaci MOJE eet). Projděte kroky shora dolů – každý má tlačítko přímo na místo akce.</p>
+  (ne v aplikaci MOJE eet). MOJE eet má vlastní certifikát, který si generuje a obnovuje sama –
+  pro tuto aplikaci si v DIS+ vygenerujete <b>další</b> certifikát. Počet certifikátů není omezený
+  a nový ten v MOJE eet nezneplatní. Projděte kroky shora dolů – každý má tlačítko přímo na místo akce.</p>
 
   <div class="step"><div class="n">1</div><div class="grow">
     <b>Přihlášení do DIS+</b>
@@ -1418,7 +1537,8 @@ function eetGuide(){
     <code>VYTVOŘIT NOVÝ CERTIFIKÁT</code>. Vyplňte e-mail pro upozornění na konec platnosti a označení
     (např. „Telefon – ${esc(st.businessName)}“), pak <code>VYTVOŘIT CERTIFIKÁT</code>.</p>
     <p>Potom <code>ZOBRAZIT HESLO A STÁHNOUT CERTIFIKÁT</code>: stáhne se soubor <b>.p12</b> a v zeleném poli
-    se ukáže heslo – zkopírujte ho ikonou dvou čtverečků, nepřepisujte ručně.</p>
+    se ukáže heslo – zkopírujte ho ikonou dvou čtverečků, nepřepisujte ručně.
+    E-mail pro upozornění vyplňte hned – dodatečně ho zadat nejde. Certifikát platí 366 dní.</p>
     <a class="btn ghost small" target="_blank" rel="noopener" href="https://podpora.mojedane.gov.cz/cs/seznam-okruhu/elektronicka-evidence-trzeb-2-0/pokladni-certifikaty/jak-vygeneruji-pokladni-certifikat_-2-4771">Oficiální nápověda k tomuto kroku ↗</a>
   </div></div>
 
