@@ -1,7 +1,7 @@
 /* Salon – objednávky a deník: offline cache.
-   Při každém publikování zvyš číslo cache (salon-v8 -> salon-v9 ...),
+   Při každém publikování zvyš číslo cache (salon-v9 -> salon-v9 ...),
    jinak se nainstalované aplikaci nová verze nenabídne. */
-const CACHE = 'salon-v8';
+const CACHE = 'salon-v9';
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (event) => {

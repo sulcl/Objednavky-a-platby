@@ -15,6 +15,10 @@ header{position:sticky;top:0;z-index:20;background:var(--accent2);color:#fff;pad
 header h1{margin:0;font-size:21px;font-weight:650}
 header .sub{font-size:13px;opacity:.85}
 #prodBanner{display:none;background:var(--bad);color:#fff;text-align:center;padding:8px;font-weight:700}
+#testBanner{display:none;background:var(--warn);color:#fff;text-align:center;padding:8px;font-weight:700}
+.amountInput{font-size:40px;font-weight:800;text-align:center;padding:16px;color:var(--accent2)}
+.zapisBtn{width:100%;padding:18px;font-size:19px;margin:0 0 10px}
+.okbox{background:#e2efe4;border:1px solid var(--ok);border-radius:12px;padding:12px 14px;margin:0 0 12px}
 #updateBar{display:none;background:#2f5d3a;color:#fff;padding:10px 16px;align-items:center;gap:12px}
 #updateBar button{margin-left:auto}
 main{padding:14px 14px 110px;max-width:640px;margin:0 auto}
@@ -65,7 +69,7 @@ textarea{min-height:64px}
 .step .n{flex:0 0 34px;height:34px;border-radius:50%;background:var(--accent);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center}
 .step .grow p{margin:4px 0}
 code{background:#efe4da;padding:1px 6px;border-radius:6px;font-size:15px}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:96px;z-index:60;background:#33241d;color:#fff;padding:13px 18px;border-radius:12px;max-width:92vw;text-align:center;display:none;font-size:16px}
+.toast{pointer-events:none;position:fixed;left:50%;transform:translateX(-50%);bottom:96px;z-index:60;background:#33241d;color:#fff;padding:13px 18px;border-radius:12px;max-width:92vw;text-align:center;display:none;font-size:16px}
 .empty{text-align:center;color:var(--muted);padding:34px 10px}
 .fab{position:fixed;right:16px;bottom:92px;z-index:25;background:var(--accent);color:#fff;border:0;border-radius:99px;padding:16px 22px;font-size:17px;font-weight:700;box-shadow:0 4px 14px rgba(120,50,30,.35);cursor:pointer}
 .receipt{font-family:ui-monospace,Menlo,monospace;white-space:pre-wrap;background:#fff;border:1px dashed var(--line);border-radius:12px;padding:16px;font-size:15px}
@@ -104,14 +108,14 @@ h2.doneHead{color:var(--muted);font-size:16.5px;margin-top:24px}
 </style>
 </head>
 <body>
-<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">Deník a EET · pilotní verze 0.7.0</div></header>
+<header><h1>Objednávky a platby</h1><div class="sub" id="headSub">EET, deník a statistika · pilotní verze 0.8.0</div></header>
 <div id="prodBanner">⚠️ OSTRÝ REŽIM EET – tržby se evidují doopravdy</div>
+<div id="testBanner">🧪 TESTOVACÍ REŽIM EET – nic se neeviduje</div>
 <div id="updateBar"><span>✨ Nová verze aplikace je připravená.</span><button class="btn small" id="updateBtn">Aktualizovat</button></div>
 <main id="view"></main>
-<button class="fab" id="fab">+ Objednávka</button>
 <nav id="nav">
-  <button data-v="dnes" class="on"><span class="ic">📅</span>Dnes</button>
-  <button data-v="denik"><span class="ic">💰</span>Deník</button>
+  <button data-v="zapis" class="on"><span class="ic">✍️</span>Zápis</button>
+  <button data-v="prehled"><span class="ic">💰</span>Přehled</button>
   <button data-v="cenik"><span class="ic">🏷️</span>Ceník</button>
   <button data-v="nastaveni"><span class="ic">⚙️</span>Nastavení</button>
 </nav>
@@ -124,7 +128,7 @@ h2.doneHead{color:var(--muted);font-size:16.5px;margin-top:24px}
 //# sourceMappingURL=forge.min.js.map</script>
 <script>
 'use strict';
-const APP_VERSION='0.7.0';
+const APP_VERSION='0.8.0';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
@@ -171,7 +175,7 @@ function seedState(){
     ],
     diary:[],audit:[],eetQueue:[],seq:0,lastBackup:null,
     google:{enabled:false,salt:null,driveFileId:null,lastDriveBackup:null,needsLogin:false,sheetId:null,sheetUrl:null,lastSheetExport:null,csvDriveFileId:null,lastCsvDriveExport:null},
-    settings:{businessName:'Perfect studio Eva',eetEnv:'playground',unitId:'',pokladnaId:'POKL1',cert:null,eetVerified:false,countStatOther:true,countNoShow:false,exportTarget:null,csvFileName:null,csvDriveAuto:false}};
+    settings:{businessName:'Perfect studio Eva',eetEnv:'playground',unitId:'',pokladnaId:'POKL1',cert:null,eetVerified:false,demoMode:false,countStatOther:true,countNoShow:false,exportTarget:null,csvFileName:null,csvDriveAuto:false}};
 }
 async function loadState(){S=await idbGet('kv','state');if(!S){S=seedState();await saveState()}else if(migrateState())await saveState()}
 /* 0.3.0: deník = jen proběhlé a potvrzené (zaplacené, EET). Nedopadlé objednávky
@@ -185,6 +189,7 @@ function migrateState(){
   if(S.settings.exportTarget===undefined){S.settings.exportTarget=null;changed=true}
   if(S.settings.csvFileName===undefined){S.settings.csvFileName=null;changed=true}
   if(S.settings.csvDriveAuto===undefined){S.settings.csvDriveAuto=false;changed=true}
+  if(S.settings.demoMode===undefined){S.settings.demoMode=false;changed=true}
   (S.diary||[]).forEach(d=>{if(d.note===undefined){d.note='';changed=true}
     const ed=entryDay(d);if(d.day!==ed){d.day=ed;changed=true}});
   (S.eetQueue||[]).forEach(q=>{if(q.sending){delete q.sending;changed=true}});
@@ -209,17 +214,20 @@ async function saveStateQuiet(){await idbPut('kv','state',S)}
 function audit(action,detail){S.audit.push({at:new Date().toISOString(),action,detail})}
 
 /* ---------- Navigation / sheets ---------- */
-let view='dnes',selDay=todayKey(),period='den';
-function show(v){view=v;document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
-  $('#fab').style.display=v==='dnes'?'block':'none';render()}
+let view='zapis',selDay=todayKey(),period='den';
+function show(v){if(v!=='zapis')zapisMsg=null;view=v;document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));render()}
 $('#nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(b.dataset.v)});
 function openSheet(html){$('#sheetBox').innerHTML=html;$('#sheet').classList.add('open');$('#sheetBox').scrollTop=0}
 let receiptApptId=null;
-function closeSheet(){$('#sheet').classList.remove('open');receiptApptId=null}
+function closeSheet(){$('#sheet').classList.remove('open');receiptApptId=null;
+  /* Rozpracovaný zápis, který neprošel potvrzením, po sobě uklidí. */
+  if(pendingDiary&&pendingDiary.draftId){const id=pendingDiary.draftId;pendingDiary=null;
+    S.appointments=S.appointments.filter(x=>x.id!==id);saveStateQuiet();if(view==='zapis')render()}}
 $('#sheet').addEventListener('click',e=>{if(e.target.id==='sheet')closeSheet()});
 function render(){
   $('#prodBanner').style.display=S.settings.eetEnv==='production'?'block':'none';
-  ({dnes:renderDnes,denik:renderDenik,cenik:renderCenik,nastaveni:renderNastaveni}[view])();
+  $('#testBanner').style.display=S.settings.demoMode?'block':'none';
+  ({zapis:renderZapis,prehled:renderDenik,cenik:renderCenik,nastaveni:renderNastaveni}[view])();
   window.scrollTo(0,0);
 }
 
@@ -230,24 +238,25 @@ function apptCard(a){
   const tel=a.phone.replace(/[^+\d]/g,'');
   let h=`<div class="card ${due?'due':''} ${a.status!=='objednano'?'done':''}">
     <div class="row"><div class="time">${esc(a.time)}</div>
-    <div class="grow"><div class="name">${esc(a.name)} ${due?'<span class="badge due">k vyřízení</span>':''}
+    <div class="grow"><div class="name">${esc(a.name||'Bez jména')} ${due?'<span class="badge due">k vyřízení</span>':''}
     ${a.status==='zaplaceno'?'<span class="badge ok">zaplaceno</span>':''}
     ${a.status==='statistika'||a.status==='nezapsano'?'<span class="badge">jen statistika</span>':''}
     ${a.status==='zruseno'||a.status==='nedostavila'?`<span class="badge bad">${STATUS_LABEL[a.status]}</span><span class="badge">statistika</span>`:''}</div>
-    <div class="meta">${esc(a.service)}${a.note?' · '+esc(a.note):''}</div></div>
+    <div class="meta">${esc(a.service||'Služba neuvedena')}${a.note?' · '+esc(a.note):''}</div></div>
     <div class="price">${kc(a.price)}</div></div>`;
   if(a.status==='objednano'){
     h+=`<div class="btnrow">
       <button class="btn ok" onclick="settleForm('${a.id}')">✓ Zaplaceno – do deníku (EET)</button>
       <button class="btn" onclick="statForm('${a.id}')">Jen do statistiky (bez EET)</button>
-      <button class="btn ghost" onclick="moreForm('${a.id}')">Další…</button></div>`;
+      <button class="btn ghost" onclick="moreForm('${a.id}')">Další…</button>
+      <button class="btn danger" onclick="delAppt('${a.id}')">Smazat</button></div>`;
   }else{
     const d=S.diary.find(x=>x.apptId===a.id);
     const locked=d&&d.eet&&d.eet.pok;
     h+=`<div class="btnrow">
       ${a.status==='zaplaceno'?`<button class="btn ghost small" onclick="receipt('${a.id}')">🧾 Účtenka</button>`:''}
-      ${locked?`<span class="badge ok">🔒 EET odesláno</span>`
-              :`<button class="btn ghost small" onclick="changeFormAppt('${a.id}')">Změnit vyřízení</button>`}
+      ${locked?'<span class="badge ok">🔒 částka zamčená (EET)</span>':''}
+      <button class="btn ghost small" onclick="changeFormAppt('${a.id}')">Upravit</button>
       ${d&&d.eet&&d.eet.queued?'<span class="badge due">EET ve frontě</span>':''}</div>`;
   }
   if(a.phone)h+=`<div class="btnrow"><a class="btn ghost small" href="tel:${esc(tel)}">📞 Zavolat</a>
@@ -319,9 +328,15 @@ async function saveAppt(id){
     time:$('#fTime').value||'10:00',note:$('#fNote').value.trim()};
   if(id){Object.assign(S.appointments.find(x=>x.id===id),data);audit('upravena-objednavka',name)}
   else{S.appointments.push({id:uid(),status:'objednano',...data});audit('nova-objednavka',name)}
-  selDay=data.day;await saveState();closeSheet();show('dnes');toast('Objednávka uložena');
+  selDay=data.day;await saveState();closeSheet();show('prehled');toast('Objednávka uložena');
 }
-$('#fab').addEventListener('click',()=>apptForm());
+async function delAppt(id){
+  const a=S.appointments.find(x=>x.id===id);if(!a)return;
+  if(diaryOf(id)){toast('Vyřízená položka smazat nejde – upravte její vyřízení',4500);return}
+  if(!confirm('Smazat nevyřízenou objednávku '+(a.name||'')+'?'))return;
+  S.appointments=S.appointments.filter(x=>x.id!==id);
+  audit('smazana-objednavka',a.name||'');await saveState();render();toast('Objednávka smazána');
+}
 
 /* ---------- Vyřízení (0.5.0) ----------
    Zásada: měnit jde všechno, co ještě nebylo odesláno do EET.
@@ -332,7 +347,6 @@ const isLocked=d=>!!(d&&d.eet&&d.eet.pok);
 const queueOf=d=>d?S.eetQueue.find(q=>q.diaryId===d.id&&q.status==='ceka'):null;
 function guardChange(a){
   const d=diaryOf(a.id);
-  if(isLocked(d)){toast('Položka už byla odeslána do EET a je zamčená',4500);return false}
   const q=queueOf(d);
   if(q&&q.sending){toast('Tržba se právě odesílá do EET – zkuste to za chvíli',4500);return false}
   return true;
@@ -343,7 +357,7 @@ function syncQueue(entry){
   if(!entry.inDiary){if(q)S.eetQueue=S.eetQueue.filter(x=>x!==q);entry.eet=null;return}
   if(isLocked(entry))return;
   if(!S.settings.cert){if(q)S.eetQueue=S.eetQueue.filter(x=>x!==q);entry.eet=null;return}
-  if(q){q.amount=entry.amount;entry.eet={queued:true,porad:q.porad}}
+  if(q){q.amount=entry.amount;q.datTrzby=entry.at;entry.eet={queued:true,porad:q.porad}}
   else enqueueEet(entry);
 }
 /* ---------- Výběr služby z ceníku (0.6.0) ----------
@@ -364,11 +378,11 @@ function countUse(serviceName){
 }
 let pickerState={};
 function svcPickerHtml(id,selected,priceId,opts={}){
-  pickerState[id]={selected:selected||'',priceId,query:'',allowOther:!!opts.allowOther};
+  pickerState[id]={selected:selected||'',priceId,query:'',allowOther:!!opts.allowOther,emptyLabel:opts.emptyLabel||'Jiná služba…'};
   return `<div class="svcPicker">
   <input class="svcSearch" id="${id}Search" type="search" placeholder="🔎 Hledat službu…" autocomplete="off"
     oninput="svcSearch('${id}',this.value)">
-  <div class="svcList" id="${id}List">${svcListHtml(id)}</div>
+  <div class="svcList" id="${id}List" ${opts.listHeight?`style="max-height:${opts.listHeight}px"`:''}>${svcListHtml(id)}</div>
   <input type="hidden" id="${id}" value="${esc(selected||'')}"></div>`;
 }
 function svcRowHtml(id,sv,selected){
@@ -402,7 +416,7 @@ function svcListHtml(id){
   h+=`<div class="svcHead">Vše</div>`+svcAlpha(S.services).map(sv=>svcRowHtml(id,sv,st.selected)).join('');
   if(st.allowOther)h+=`<div class="svcRow ${st.selected===''?'sel':''}">
     <button type="button" class="svcPick" onclick="svcPick('${id}','')">
-    <span class="svcCheck">${st.selected===''?'✓':''}</span><span class="grow">Jiná služba…</span></button></div>`;
+    <span class="svcCheck">${st.selected===''?'✓':''}</span><span class="grow">${esc(st.emptyLabel)}</span></button></div>`;
   return h;
 }
 function svcSearch(id,q){
@@ -414,7 +428,7 @@ function svcPick(id,name){
   const hidden=document.getElementById(id);if(hidden)hidden.value=name;
   const sv=S.services.find(x=>x.name===name);
   const price=document.getElementById(st.priceId);
-  if(sv&&price)price.value=sv.price;
+  if(sv&&price&&!(price.dataset.manual==='1'&&parseFloat(price.value)>0))price.value=sv.price;
   const list=document.getElementById(id+'List');if(list)list.innerHTML=svcListHtml(id);
 }
 async function toggleFav(svcId,pickerId){
@@ -434,6 +448,90 @@ function bindMethodSeg(id){
     el.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))});
 }
 const segValue=id=>document.querySelector('#'+id+' button.on')?.dataset.m||'hotovost';
+
+
+/* ---------- Zápis (0.8.0, feedback Evy) ----------
+   Eva objednávky nepotřebuje (papírový kalendář), hlavní účel je rychlý zápis
+   do EET + deníku, nebo jen do statistiky. Povinná je jen částka; jméno,
+   služba i datum jsou předvyplněné / volitelné a vše jde později upravit. */
+let zapisMsg=null;
+const nowLocalInput=()=>{const d=new Date();
+  return dayKey(d)+'T'+pad(d.getHours())+':'+pad(d.getMinutes())};
+const localInputValue=iso=>{const d=new Date(iso);
+  return isNaN(d)?nowLocalInput():dayKey(d)+'T'+pad(d.getHours())+':'+pad(d.getMinutes())};
+function bindSeg(id){
+  const el=document.getElementById(id);if(!el)return;
+  el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+    el.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))});
+}
+function renderZapis(){
+  let h=`<h2>Nový zápis</h2>`;
+  if(S.seeded)h+=`<div class="warnbox">V aplikaci jsou <b>ukázková data</b> na vyzkoušení.
+    <div class="btnrow"><button class="btn small" onclick="clearSample()">Smazat ukázková data</button></div></div>`;
+  if(zapisMsg)h+=`<div class="okbox">${zapisMsg}</div>`;
+  h+=`<div class="card">
+  <label style="margin-top:0">Částka (Kč)</label>
+  <input class="amountInput" id="zAmount" type="number" inputmode="decimal" min="0" step="1"
+    placeholder="0" autocomplete="off" oninput="this.dataset.manual=this.value?'1':''">
+  <label>Služba (nepovinné – výběr doplní cenu, ručně zadaná částka má přednost)</label>
+  ${svcPickerHtml('zService','','zAmount',{allowOther:true,emptyLabel:'Bez služby',listHeight:190})}
+  <label>Jméno klientky (nepovinné)</label>
+  <input id="zName" placeholder="bez jména" autocomplete="off">
+  <label>Datum a čas</label>
+  <input id="zAt" type="datetime-local" value="${nowLocalInput()}">
+  <label>Způsob platby</label>${methodSeg('zMethod','hotovost')}
+  <label>Poznámka (nepovinná)</label>
+  <input id="zNote" placeholder="jen když chcete" autocomplete="off">
+  <div class="btnrow" style="flex-direction:column;margin-top:16px">
+    <button class="btn ok zapisBtn" id="zEetBtn" onclick="zapisEet()">✓ Zapsat do EET + deníku</button>
+  </div>
+  <label>Do statistiky jako</label>
+  <div class="seg" id="zStatGroup">
+    <button data-m="statistika" class="on">Jiné (nedopadlo)</button>
+    <button data-m="nedostavila">Nedostavila se</button></div>
+  <div class="btnrow" style="flex-direction:column;margin:0">
+    <button class="btn zapisBtn" id="zStatBtn" onclick="zapisStat()">Jen do statistiky (bez EET)</button>
+  </div>
+  <p class="small">Stačí vyplnit částku. Jméno, službu i datum jde doplnit nebo změnit i později
+  v Přehledu – po odeslání do EET už nejde změnit jen částka.</p>
+  </div>`;
+  const q=S.eetQueue.filter(x=>x.status==='ceka');
+  if(q.length)h+=`<div class="warnbox">📤 Ve frontě na odeslání do EET: <b>${q.length}</b> ${q.length===1?'tržba':'tržby'}.
+    <div class="btnrow"><button class="btn small primary" onclick="processQueue(true)">Odeslat teď</button></div></div>`;
+  $('#view').innerHTML=h;
+  bindMethodSeg('zMethod');bindSeg('zStatGroup');
+}
+function zapisData(){
+  const price=parseFloat($('#zAmount').value)||0;
+  if(!(price>0)){toast('Vyplňte prosím částku');$('#zAmount').focus();return null}
+  const atVal=$('#zAt').value;
+  const at=atVal?new Date(atVal).toISOString():new Date().toISOString();
+  return{name:$('#zName').value.trim(),service:$('#zService').value||'',price,
+    method:segValue('zMethod'),note:$('#zNote').value.trim(),at};
+}
+function createRecord(data,status){
+  const d=new Date(data.at);
+  const a={id:uid(),day:dayKey(d),time:pad(d.getHours())+':'+pad(d.getMinutes()),
+    name:data.name,phone:'',service:data.service,price:data.price,note:data.note||'',
+    status,source:'zapis',test:!!S.settings.demoMode};
+  S.appointments.push(a);return a;
+}
+async function zapisStat(){
+  const data=zapisData();if(!data)return;
+  const outcome=segValue('zStatGroup')==='nedostavila'?'nedostavila':'statistika';
+  const a=createRecord(data,'objednano');
+  await applyOutcome(a,outcome,{service:data.service,price:data.price,note:data.note,name:data.name,at:data.at});
+  zapisMsg=`📊 Zapsáno jen do statistiky: <b>${kc(data.price)}</b>${data.service?' · '+esc(data.service):''}`+
+    `${outcome==='nedostavila'?' · nedostavila se':''}.<br><span class="small">Formulář je připravený na další zápis.</span>`;
+  render();
+}
+function zapisEet(){
+  const data=zapisData();if(!data)return;
+  const a=createRecord(data,'objednano');
+  confirmDiary({apptId:a.id,draftId:a.id,service:data.service,price:data.price,method:data.method,
+    note:data.note,name:data.name,at:data.at,
+    back:()=>{closeSheet()}});
+}
 
 function settleForm(id,prefill){
   const a=S.appointments.find(x=>x.id===id);
@@ -465,14 +563,15 @@ function confirmDiary(p){
   const cert=!!S.settings.cert,prod=S.settings.eetEnv==='production';
   openSheet(`<div style="min-height:64dvh;display:flex;flex-direction:column"><h2>Zkontrolujte před zápisem</h2>
   ${prod?'<div class="errbox"><b>⚠️ OSTRÝ REŽIM EET</b> – tržba se eviduje doopravdy.</div>':''}
+  ${S.settings.demoMode?'<div class="warnbox"><b>🧪 TESTOVACÍ REŽIM</b> – nic se neeviduje.</div>':''}
   <div class="confirmCard">
-    <div class="name">${esc(a.name)}</div>
-    <div class="meta">${esc(p.service)} · platba ${METHOD_LABEL[p.method]||p.method}</div>
+    <div class="name">${esc(p.name??a.name??'Bez jména')||'Bez jména'}</div>
+    <div class="meta">${esc(p.service||'Služba neuvedena')} · platba ${METHOD_LABEL[p.method]||p.method}${p.at?'<br>'+new Date(p.at).toLocaleString('cs-CZ'):''}</div>
     <div class="bigAmount" id="confirmAmount">${kc(p.price)}</div>
     <div class="meta">${cert?(prod?'Odešle se do EET – ostrý režim.':'Odešle se do EET – testovací režim (Playground).')
       :'EET zatím není nastavené – zapíše se jen do deníku a do EET se odešle po jeho nastavení.'}</div>
   </div>
-  <p class="meta">Odesláním do EET se položka zamkne a nepůjde změnit.</p>
+  <p class="meta">Po odeslání do EET už nepůjde změnit částka ani položku přesunout do statistiky. Jméno, službu a datum upravit půjde – záznam v EET se tím ale nemění.</p>
   <div style="margin-top:auto"><div class="btnrow"><button class="btn ok confirmEet" id="confirmEetBtn" disabled onclick="applyDiary()">${cert?'Odeslat do EET':'Zapsat do deníku'}</button></div>
   <div class="btnrow"><button class="btn ghost backSafe" id="confirmBackBtn" onclick="pendingDiary.back()">← Zpět – nic neodesílat</button></div></div></div>`);
   setTimeout(()=>{const b=$('#confirmEetBtn');if(b)b.disabled=false},700);
@@ -485,18 +584,25 @@ async function applyDiary(){
   let entry=diaryOf(a.id);
   const prevService=entry?entry.service:null;
   const wasDiary=!!(entry&&entry.inDiary);
+  if(p.name!==undefined)a.name=p.name;
   a.service=p.service;a.price=p.price;a.method=p.method;a.status='zaplaceno';
-  if(!wasDiary)a.paidAt=new Date().toISOString();
-  if(!entry){entry={id:uid(),apptId:a.id,day:todayKey(),at:a.paidAt,name:a.name,service:p.service,
-    amount:p.price,method:p.method,inDiary:true,reason:'',note:p.note||'',outcome:'zaplaceno',eet:null};S.diary.push(entry)}
-  else{entry.service=p.service;entry.amount=p.price;entry.method=p.method;entry.inDiary=true;entry.reason='';entry.outcome='zaplaceno';
+  if(p.at){const d=new Date(p.at);a.day=dayKey(d);a.time=pad(d.getHours())+':'+pad(d.getMinutes())}
+  if(!wasDiary)a.paidAt=p.at||new Date().toISOString();
+  if(S.settings.demoMode)a.test=true;
+  if(!entry){entry={id:uid(),apptId:a.id,day:todayKey(),at:p.at||a.paidAt,name:a.name,service:p.service,
+    amount:p.price,method:p.method,inDiary:true,reason:'',note:p.note||'',outcome:'zaplaceno',eet:null,
+    test:!!S.settings.demoMode};S.diary.push(entry)}
+  else{entry.name=a.name;entry.service=p.service;entry.amount=p.price;entry.method=p.method;entry.inDiary=true;entry.reason='';entry.outcome='zaplaceno';
     if(p.note!==undefined)entry.note=p.note;
-    if(!wasDiary){entry.at=a.paidAt}
+    if(p.at)entry.at=p.at;else if(!wasDiary)entry.at=a.paidAt;
+    if(S.settings.demoMode)entry.test=true;
     entry.day=entryDay(entry)}
-  if(oldStatus==='objednano'||(prevService&&prevService!==p.service))countUse(p.service);
+  if(p.service&&(oldStatus==='objednano'||(prevService&&prevService!==p.service)))countUse(p.service);
   audit(oldStatus==='objednano'?'zaplaceno':'zmena-vyrizeni',
-    `${a.name} ${kc(p.price)} ${p.method} → deník${oldStatus!=='objednano'?' (dřív '+oldStatus+')':''}`);
+    `${a.name||'bez jména'} ${kc(p.price)} ${p.method} → deník${oldStatus!=='objednano'?' (dřív '+oldStatus+')':''}`);
   syncQueue(entry);
+  zapisMsg=`✓ Zapsáno do deníku: <b>${kc(p.price)}</b>${p.service?' · '+esc(p.service):''}.`+
+    `<br><span class="small">Formulář je připravený na další zápis.</span>`;
   await saveState();closeSheet();render();
   if(S.settings.cert)processQueue(false);else toast('Zapsáno do deníku ✓');
   receipt(a.id);
@@ -539,9 +645,11 @@ async function closeAppt(id,status){
 }
 /* Výsledky mimo deník (statistika / zrušeno / nedostavila se / zpět k vyřízení).
    Vše vratné, dokud položka nemá POK; fronta EET se vždy zruší. */
-async function applyOutcome(a,status,{service,price,note}){
+async function applyOutcome(a,status,{service,price,note,name,at:atOverride}){
   const oldStatus=a.status;
+  if(name!==undefined)a.name=name;
   a.service=service;a.price=price;a.status=status;
+  if(S.settings.demoMode)a.test=true;
   let entry=diaryOf(a.id);
   if(status==='objednano'){
     if(entry){const q=queueOf(entry);if(q)S.eetQueue=S.eetQueue.filter(x=>x!==q);
@@ -550,73 +658,101 @@ async function applyOutcome(a,status,{service,price,note}){
   }else{
     /* Statistika se váže k okamžiku vyřízení, nedostavila se / zrušeno
        k termínu objednávky – a to i při změně už existující položky. */
-    const at=status==='statistika'?new Date().toISOString():a.day+'T'+(a.time||'10:00')+':00';
+    const at=atOverride||(status==='statistika'?new Date().toISOString():a.day+'T'+(a.time||'10:00')+':00');
+    const ad=new Date(at);a.day=dayKey(ad);a.time=pad(ad.getHours())+':'+pad(ad.getMinutes());
     if(!entry){entry={id:uid(),apptId:a.id,day:'',at,
-      name:a.name,service,amount:price,method:'',inDiary:false,reason:'',note:note||'',outcome:status,eet:null};
+      name:a.name,service,amount:price,method:'',inDiary:false,reason:'',note:note||'',outcome:status,eet:null,
+      test:!!S.settings.demoMode};
       S.diary.push(entry)}
-    else{entry.service=service;entry.amount=price;entry.method='';entry.inDiary=false;entry.outcome=status;entry.at=at;
+    else{entry.name=a.name;entry.service=service;entry.amount=price;entry.method='';entry.inDiary=false;entry.outcome=status;entry.at=at;
+      if(S.settings.demoMode)entry.test=true;
       if(note!==undefined)entry.note=note}
     entry.day=entryDay(entry);
     syncQueue(entry);
   }
-  if(oldStatus==='objednano'&&status!=='objednano')countUse(service);
-  audit('zmena-vyrizeni',`${a.name} ${kc(price)} ${oldStatus} → ${status}${note?' ('+note+')':''}`);
+  if(service&&oldStatus==='objednano'&&status!=='objednano')countUse(service);
+  audit('zmena-vyrizeni',`${a.name||'bez jména'} ${kc(price)} ${oldStatus} → ${status}${note?' ('+note+')':''}`);
   await saveState();closeSheet();render();
 }
-/* Jednotné „Změnit vyřízení“ pro všechny stavy (Dnes i Deník/Statistika). */
+/* Úprava položky (0.8.0): jméno, služba, datum/čas, platba, poznámka i
+   zařazení jdou měnit i po odeslání do EET. Jediné zamčené po POK je částka
+   a přesun z deníku do statistiky / smazání; úpravy jsou jen v aplikaci,
+   záznam v EET se nemění. Vše se zapisuje do auditu. */
 function changeFormAppt(id,prefill){
   const a=S.appointments.find(x=>x.id===id);
   const d=diaryOf(id);
-  if(isLocked(d)){lockedForm(d);return}
   if(!guardChange(a))return;
-  const service=prefill?.service||d?.service||a.service;
+  const locked=isLocked(d);
+  const name=prefill?.name??d?.name??a.name??'';
+  const service=prefill?.service??d?.service??a.service??'';
   const price=prefill?.price??d?.amount??a.price;
   const note=prefill?.note??d?.note??'';
   const method=prefill?.method||d?.method||a.method||'hotovost';
+  const at=prefill?.at||d?.at||(a.day+'T'+(a.time||'10:00')+':00');
   const queued=d&&d.eet&&d.eet.queued;
-  openSheet(`<h2>Změnit vyřízení</h2>
-  <p class="meta">${esc(a.name)} · teď: <b>${STATUS_LABEL[a.status]||'k vyřízení'}</b>${queued?' · EET ve frontě (ještě neodesláno, měnit jde)':''}.<br>
-  Měnit jde všechno, co ještě nebylo odesláno do EET.</p>
-  <label>Služba</label>${svcPickerHtml('chService',service,'chPrice')}
-  <label>Cena (Kč)</label><input id="chPrice" type="number" inputmode="decimal" min="0" step="1" value="${price}">
-  <label>Způsob platby (pro zápis do deníku)</label>${methodSeg('chMethod',method)}
+  openSheet(`<h2>Upravit položku</h2>
+  <p class="meta">Teď: <b>${STATUS_LABEL[a.status]||'k vyřízení'}</b>${queued?' · EET ve frontě (ještě neodesláno, měnit jde vše)':''}.</p>
+  ${locked?`<div class="lockbox">🔒 Položka už byla odeslána do EET (${d.eet.env==='production'?'ostrý režim':'testovací režim'}).
+    Částka ${kc(d.amount)} a zařazení v deníku už změnit nejdou. Jméno, službu, datum, platbu i poznámku
+    upravit jde – <b>úpravy jsou jen v aplikaci, záznam v EET se nemění</b>.<br>
+    <span class="meta">POK: ${esc(d.eet.pok)}</span></div>`:''}
+  <label>Jméno klientky (nepovinné)</label><input id="chName" value="${esc(name)}" placeholder="bez jména" autocomplete="off">
+  <label>Služba (nepovinné)</label>${svcPickerHtml('chService',service,'chPrice',{allowOther:true,emptyLabel:'Bez služby'})}
+  <label>Částka (Kč)${locked?' – zamčená po odeslání do EET':''}</label>
+  <input id="chPrice" type="number" inputmode="decimal" min="0" step="1" value="${price}" ${locked?'disabled':''}
+    oninput="this.dataset.manual=this.value?'1':''">
+  <label>Datum a čas</label><input id="chAt" type="datetime-local" value="${localInputValue(at)}">
+  <label>Způsob platby</label>${methodSeg('chMethod',method)}
   <label>Poznámka (nepovinná)</label><input id="chNote" placeholder="jen když chcete" value="${esc(note)}">
   <div class="btnrow" style="flex-direction:column">
-    <button class="btn ok" onclick="changeOutcome('${id}','zaplaceno')">✓ Zaplaceno – do deníku (EET)</button>
-    <button class="btn" onclick="changeOutcome('${id}','statistika')">Jen do statistiky (bez EET)</button>
+    ${locked?`<button class="btn primary" onclick="changeOutcome('${id}','uprava')">Uložit úpravy</button>
+    <button class="btn" onclick="receipt('${id}')">🧾 Zobrazit účtenku</button>`
+    :`<button class="btn ok" onclick="changeOutcome('${id}','zaplaceno')">✓ Zaplaceno – do deníku (EET)</button>
+    <button class="btn" onclick="changeOutcome('${id}','statistika')">Jen do statistiky – jiné (bez EET)</button>
     <button class="btn" onclick="changeOutcome('${id}','nedostavila')">Nedostavila se</button>
     <button class="btn" onclick="changeOutcome('${id}','zruseno')">Zrušeno</button>
-    <button class="btn" onclick="changeOutcome('${id}','objednano')">↩ Vrátit k vyřízení</button>
-    <button class="btn primary" onclick="changeOutcome('${id}','uprava')">Uložit jen úpravu služby / ceny / poznámky</button>
+    ${a.status!=='objednano'?`<button class="btn" onclick="changeOutcome('${id}','objednano')">↩ Vrátit k vyřízení</button>`:''}
+    <button class="btn primary" onclick="changeOutcome('${id}','uprava')">Uložit jen úpravu</button>`}
     <button class="btn ghost" onclick="closeSheet()">Zpět beze změny</button></div>`);
   bindMethodSeg('chMethod');
 }
 function changeFormDiary(diaryId){
   const d=S.diary.find(x=>x.id===diaryId);
   if(!d)return;
-  if(isLocked(d)){lockedForm(d);return}
   changeFormAppt(d.apptId);
 }
 async function changeOutcome(id,outcome){
   const a=S.appointments.find(x=>x.id===id);
   if(!guardChange(a))return;
-  const data={service:$('#chService').value||a.service,
-    price:Math.max(0,parseFloat($('#chPrice').value)||0),
-    note:$('#chNote').value.trim(),method:segValue('chMethod')};
-  const d=diaryOf(id);
+  const d=diaryOf(id),locked=isLocked(d);
+  const atVal=$('#chAt').value;
+  const data={name:$('#chName').value.trim(),
+    service:$('#chService').value||'',
+    price:locked?d.amount:Math.max(0,parseFloat($('#chPrice').value)||0),
+    note:$('#chNote').value.trim(),method:segValue('chMethod'),
+    at:atVal?new Date(atVal).toISOString():(d?.at||new Date().toISOString())};
+  if(locked&&outcome!=='uprava'){
+    toast('Po odeslání do EET nejde položku přesunout ani smazat – upravit jde jméno, služba a datum',5500);return;
+  }
   if(outcome==='zaplaceno'){
+    if(!(data.price>0)){toast('Vyplňte prosím částku');return}
     confirmDiary({apptId:id,...data,back:()=>changeFormAppt(id,pendingDiary)});
     return;
   }
   if(outcome==='uprava'){
-    if(d&&d.inDiary&&(data.price!==d.amount||data.service!==d.service)){
+    if(!locked&&d&&d.inDiary&&(data.price!==d.amount||data.service!==d.service)){
       // změna částky/služby v deníku mění i to, co se odešle do EET – vědomý krok
       confirmDiary({apptId:id,...data,back:()=>changeFormAppt(id,pendingDiary)});
       return;
     }
-    if(d){d.service=data.service;d.amount=data.price;d.note=data.note}
-    a.service=data.service;a.price=data.price;
-    audit('uprava-polozky',`${a.name} ${kc(data.price)}${data.note?' ('+data.note+')':''}`);
+    a.name=data.name;a.service=data.service;
+    if(!locked)a.price=data.price;
+    const ad=new Date(data.at);a.day=dayKey(ad);a.time=pad(ad.getHours())+':'+pad(ad.getMinutes());
+    if(d){d.name=data.name;d.service=data.service;d.note=data.note;d.at=data.at;d.day=entryDay(d);
+      if(d.inDiary)d.method=data.method;
+      if(!locked)d.amount=data.price}
+    audit(locked?'uprava-po-eet':'uprava-polozky',
+      `${data.name||'bez jména'} ${kc(data.price)}${data.note?' ('+data.note+')':''}`);
     if(d)syncQueue(d);
     await saveState();closeSheet();render();toast('Úprava uložena');
     return;
@@ -624,37 +760,26 @@ async function changeOutcome(id,outcome){
   await applyOutcome(a,outcome,data);
   toast(outcome==='objednano'?'Vráceno k vyřízení':'Vyřízení změněno');
 }
-/* Zamčená položka (má POK): jen poznámka a účtenka. */
-function lockedForm(d){
-  const a=S.appointments.find(x=>x.id===d.apptId);
-  const env=d.eet.env==='production'?'ostrý režim':'testovací režim (Playground)';
-  openSheet(`<h2>🔒 Odesláno do EET</h2>
-  <div class="lockbox"><b>${esc(d.name)}</b> · ${esc(d.service)} · ${kc(d.amount)}<br>
-  <span class="meta">Položka už byla odeslána do EET (${env}), proto nejde změnit částku, službu ani zařazení.
-  POK: ${esc(d.eet.pok)}</span></div>
-  <label>Poznámka</label><input id="lkNote" value="${esc(d.note||'')}" placeholder="poznámku měnit jde">
-  <div class="btnrow" style="flex-direction:column">
-    <button class="btn primary" onclick="saveLockedNote('${d.id}')">Uložit poznámku</button>
-    ${a?`<button class="btn" onclick="receipt('${a.id}')">🧾 Zobrazit účtenku</button>`:''}
-    <button class="btn ghost" onclick="closeSheet()">Zpět</button></div>`);
-}
-async function saveLockedNote(diaryId){
-  const d=S.diary.find(x=>x.id===diaryId);
-  d.note=$('#lkNote').value.trim();
-  audit('poznamka',`${d.name}${d.note?' ('+d.note+')':''}`);
-  await saveState();closeSheet();render();toast('Poznámka uložena');
-}
 
 /* ---------- Účtenka ---------- */
 const METHOD_LABEL={hotovost:'hotovost',qr:'QR platba',karta:'karta',prevod:'převod'};
 function receiptText(a,d){
-  const lines=[S.settings.businessName,'Účtenka','------------------------------',
-    'Datum: '+new Date(d.at).toLocaleString('cs-CZ'),
-    'Služba: '+d.service,'Částka: '+kc(d.amount),
-    'Platba: '+(METHOD_LABEL[d.method]||d.method)];
-  if(d.eet&&d.eet.pok)lines.push('EET potvrzovací kód (POK):',d.eet.pok);
-  else if(d.eet&&d.eet.queued)lines.push('EET: tržba bude evidována dodatečně (fronta).');
-  lines.push('------------------------------','Děkujeme za návštěvu!');
+  const dt=new Date(d.at);
+  const lines=[S.settings.businessName,
+    'Účtenka '+dt.toLocaleDateString('cs-CZ')+' '+dt.getHours()+':'+pad(dt.getMinutes())];
+  if(d.service)lines.push(d.service);
+  lines.push('Částka: '+kc(d.amount)+(d.method?' ('+(METHOD_LABEL[d.method]||d.method)+')':''));
+  if(d.eet&&d.eet.pok){
+    lines.push('POK: '+d.eet.pok);
+    const parts=[];
+    if(S.settings.unitId)parts.push('Provozovna '+S.settings.unitId);
+    if(S.settings.pokladnaId)parts.push('Pokladna '+S.settings.pokladnaId);
+    if(d.eet.porad)parts.push('č. '+d.eet.porad);
+    if(parts.length)lines.push(parts.join(' · '));
+    if(S.settings.cert&&S.settings.cert.eic)lines.push('EIČ: '+S.settings.cert.eic);
+    if(d.eet.env!=='production')lines.push('Testovací režim EET');
+  }else if(d.eet&&d.eet.queued)lines.push('EET: tržba bude evidována dodatečně.');
+  lines.push('Děkujeme za návštěvu!');
   return lines.join('\n');
 }
 function receipt(apptId){
@@ -696,14 +821,14 @@ const statGroup=d=>d.inDiary?'denik':(d.outcome==='nedostavila'?'nedostavila':'j
 const GROUP_LABEL={denik:'deník',jine:'statistika – jiné',nedostavila:'nedostavila se'};
 function diaryCard(d){
   return `<div class="card ${d.inDiary?'':'done'}">
-    <div class="row"><div class="grow"><div class="name">${esc(d.name)}
+    <div class="row"><div class="grow"><div class="name">${esc(d.name||'Bez jména')}
       ${d.inDiary?'<span class="badge ok">deník</span>':statGroup(d)==='nedostavila'?'<span class="badge bad">nedostavila se</span>':'<span class="badge">statistika – jiné</span>'}
-      ${d.eet&&d.eet.pok?'<span class="badge ok">EET ✓</span>':''}${d.eet&&d.eet.queued?'<span class="badge due">EET ve frontě</span>':''}</div>
-    <div class="meta">${new Date(d.at).toLocaleString('cs-CZ')} · ${esc(d.service)}${d.method?' · '+(METHOD_LABEL[d.method]||d.method):''}${d.note?' · '+esc(d.note):''}</div></div>
+      ${d.test?'<span class="badge">test</span>':''}${d.eet&&d.eet.pok?'<span class="badge ok">EET ✓</span>':''}${d.eet&&d.eet.queued?'<span class="badge due">EET ve frontě</span>':''}</div>
+    <div class="meta">${new Date(d.at).toLocaleString('cs-CZ')} · ${esc(d.service||'Služba neuvedena')}${d.method?' · '+(METHOD_LABEL[d.method]||d.method):''}${d.note?' · '+esc(d.note):''}</div></div>
     <div class="price">${kc(d.amount)}</div></div>
-    <div class="btnrow">${isLocked(d)
-      ?`<span class="badge ok">🔒 EET odesláno</span><button class="btn ghost small" onclick="changeFormDiary('${d.id}')">Poznámka / účtenka</button>`
-      :`<button class="btn ghost small" onclick="changeFormDiary('${d.id}')">Změnit vyřízení</button>`}</div></div>`;
+    <div class="btnrow">${isLocked(d)?'<span class="badge ok">🔒 částka zamčená (EET)</span>':''}
+      <button class="btn ghost small" onclick="changeFormDiary('${d.id}')">Upravit</button>
+      ${d.inDiary?`<button class="btn ghost small" onclick="receipt('${d.apptId}')">🧾 Účtenka</button>`:''}</div></div>`;
 }
 function renderDenik(){
   const[from,to]=periodRange();
@@ -715,7 +840,15 @@ function renderDenik(){
   const countOther=S.settings.countStatOther!==false,countNoShow=!!S.settings.countNoShow;
   const total=sum(inD)+(countOther?sum(other):0)+(countNoShow?sum(noShow):0);
   const totalParts=['deník',countOther?'statistika – jiné':null,countNoShow?'nedostavila se':null].filter(Boolean).join(' + ');
-  let h=`<div class="seg">${[['den','Den'],['tyden','Týden'],['mesic','Měsíc'],['rok','Rok']]
+  const openAppts=S.appointments.filter(a=>a.status==='objednano')
+    .sort((x,y)=>(x.day+x.time).localeCompare(y.day+y.time));
+  let h='<h2>Přehled</h2>';
+  if(openAppts.length){
+    h+=`<h2>⏰ Nevyřízené objednávky (${openAppts.length})</h2>
+    <p class="meta">Z dřívějšího používání aplikace. Vyřiďte je, nebo smažte – nové zápisy dělejte na obrazovce Zápis.</p>`;
+    h+=openAppts.map(a=>`<div class="small" style="margin:8px 2px 2px">${fmtDay(a.day)}</div>`+apptCard(a)).join('');
+  }
+  h+=`<div class="seg">${[['den','Den'],['tyden','Týden'],['mesic','Měsíc'],['rok','Rok']]
     .map(([k,l])=>`<button class="${period===k?'on':''}" onclick="period='${k}';render()">${l}</button>`).join('')}</div>
   <p class="meta" style="text-align:center;margin:6px 0">${period==='den'?'Dnes · '+fmtDay(from):fmtDay(from)+' – '+fmtDay(to)}</p>
   <div class="card">
@@ -728,9 +861,7 @@ function renderDenik(){
       <input type="checkbox" id="countNoShow" ${countNoShow?'checked':''} onchange="toggleCount('countNoShow',this.checked)"> Započítat nedostavené do celkem</label>
     <div class="sum total"><span>Celkem (${totalParts})</span><b>${kc(total)}</b></div>
   </div>
-  <p class="meta">V deníku jsou jen služby, které proběhly a byly zaplacené. Statistika ukazuje neproběhlé
-  a nezaplacené objednávky za cenu služby – do daní ani do EET nepatří. Nedostavené klientky se do celku
-  ve výchozím stavu nepočítají, jsou vidět zvlášť.</p>
+  <p class="meta">V deníku jsou jen služby, které proběhly a byly zaplacené – to je peněžní deník pro finanční úřad. Statistika ukazuje nedopadlé zápisy za cenu služby – do daní ani do EET nepatří. Nedostavené klientky se do celku ve výchozím stavu nepočítají, jsou vidět zvlášť.</p>
   ${exportButtonsHtml()}
   ${S.google&&S.google.sheetUrl?`<p class="meta">Google tabulka: <a href="${esc(S.google.sheetUrl)}" target="_blank" rel="noopener">otevřít tabulku</a>${S.google.lastSheetExport?' · poslední export '+new Date(S.google.lastSheetExport).toLocaleString('cs-CZ'):''}</p>`:''}
   ${S.google&&S.google.lastCsvDriveExport?`<p class="meta">CSV na Google Drive (denik.csv) · poslední export ${new Date(S.google.lastCsvDriveExport).toLocaleString('cs-CZ')}</p>`:''}
@@ -741,6 +872,7 @@ function renderDenik(){
   h+=other.length?other.map(diaryCard).join(''):'<div class="empty">V tomto období žádná jiná nedopadlá objednávka.</div>';
   h+='<h2>🚪 Nedostavila se</h2>';
   h+=noShow.length?noShow.map(diaryCard).join(''):'<div class="empty">V tomto období se všechny klientky dostavily.</div>';
+  h+=`<div class="btnrow"><button class="btn ghost small" onclick="apptForm()">+ Nová objednávka (nepovinné)</button></div>`;
   $('#view').innerHTML=h;
 }
 async function toggleCount(key,checked){
@@ -792,12 +924,12 @@ async function exportTo(t){
   if(t==='csv-drive')return exportCsvDrive({manual:true,remember:true});
 }
 function csvRows(items){
-  const rows=[['datum','cas','klientka','sluzba','castka_kc','platba','zarazeni','podskupina','poznamka','eet_pok']];
+  const rows=[['datum','cas','klientka','sluzba','castka_kc','platba','zarazeni','podskupina','poznamka','eet_pok','provozovna','pokladna','poradove_cislo','eic']];
   items.forEach(d=>{
     const dt=new Date(d.at);
     rows.push([entryDay(d),pad(dt.getHours())+':'+pad(dt.getMinutes()),d.name,d.service,
       d.amount.toFixed(2).replace('.',','),METHOD_LABEL[d.method]||'',d.inDiary?'denik':'statistika',statGroup(d)==='nedostavila'?'nedostavila se':statGroup(d)==='jine'?'jine':'denik',
-      d.note||REASON_LABEL[d.reason]||'',d.eet?.pok||''])});
+      d.note||REASON_LABEL[d.reason]||'',d.eet?.pok||'',S.settings.unitId||'',S.settings.pokladnaId||'',d.eet?.porad||'',S.settings.cert?.eic||''])});
   return rows;
 }
 const csvText=items=>'\ufeff'+csvRows(items).map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(';')).join('\r\n');
@@ -879,7 +1011,7 @@ function renderCenik(){
   <div class="btnrow"><button class="btn primary" onclick="serviceForm()">+ Přidat službu</button>
   <button class="btn" onclick="importForm()">📥 Import ceníku</button></div>
   <p class="small">Hvězdičkou si označte oblíbené služby – při výběru služby budou nahoře,
-  spolu s těmi nejčastěji používanými. Ceník si upravte podle svého, změny se projeví u nových objednávek.</p>`;
+  spolu s těmi nejčastěji používanými. Ceník si upravte podle svého, změny se projeví u nových zápisů.</p>`;
 }
 function serviceForm(id){
   const s=id?S.services.find(x=>x.id===id):null;
@@ -1140,19 +1272,21 @@ function renderNastaveni(){
 
   <h2>EET – evidence tržeb</h2>
   <div class="card">
-    ${cert?`<p>🔑 Certifikát: <b>${esc(cert.eic)}</b><br>
+    ${cert?`<p>🔑 Certifikát: <b>${esc(cert.eic)}</b>${st.demoMode?' (ukázkový testovací)':''}<br>
       <span class="meta">platí do ${new Date(cert.validTo).toLocaleDateString('cs-CZ')}</span></p>`
       :'<p>🔑 Certifikát zatím není přidaný.</p>'}
     <p class="meta">Režim: <b>${st.eetEnv==='production'?'OSTRÝ (produkce)':'testovací (Playground)'}</b>
       ${st.eetVerified?'· ověření prošlo ✓':''}<br>
       Číslo evidenční jednotky: <b>${esc(st.unitId||'—')}</b></p>
     <div class="btnrow" style="flex-direction:column">
+      ${st.demoMode?`<button class="btn" onclick="disableDemoForm()">🧪 Vypnout ukázkový režim EET</button>`
+        :`<button class="btn" onclick="enableDemo()">🧪 Ukázkový režim EET (vyzkoušet bez evidence)</button>`}
       <button class="btn primary" onclick="eetGuide()">🧭 Průvodce přidáním klíče EET</button>
       ${cert?`<button class="btn" onclick="eetTest()">Ověřit odeslání (test, nic se neeviduje)</button>`:''}
       <button class="btn ghost" onclick="eetEnvForm()">Přepnout režim Playground / Produkce</button>
       ${cert?`<button class="btn danger" onclick="removeCert()">Odebrat certifikát z aplikace</button>`:''}
     </div>
-    <p class="small">V pilotu je výchozí testovací režim – ostrá tržba se omylem odeslat nedá.</p>
+    <p class="small">Ukázkový režim jedním klepnutím napojí aplikaci na testovací prostředí Finanční správy (Playground) – celý tok si vyzkoušíte, ale nic se neeviduje. Ostrý režim vyžaduje vlastní certifikát z DIS+.</p>
   </div>
 
   <h2>Google – záloha a tabulka</h2>
@@ -1200,8 +1334,50 @@ async function setEnv(env){
 }
 async function removeCert(){
   if(!confirm('Odebrat certifikát z aplikace? Tržby se pak nebudou odesílat do EET.'))return;
-  await idbDel('keys','eetKey');S.settings.cert=null;S.settings.eetVerified=false;
+  await idbDel('keys','eetKey');S.settings.cert=null;S.settings.eetVerified=false;S.settings.demoMode=false;
   audit('eet-certifikat-odebran','');await saveState();render();toast('Certifikát odebrán');
+}
+
+
+/* ---------- Ukázkový režim EET (0.8.0) ----------
+   Oficiální veřejný testovací certifikát Finanční správy pro Playground
+   (sdílený pro všechny, heslo je veřejné) zabudovaný v aplikaci, aby si Eva
+   mohla celý tok vyzkoušet jedním klepnutím. Ostrý režim s ním nejde zapnout. */
+const DEMO_P12_PASS='aaaa1111';
+const DEMO_P12_B64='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';
+async function enableDemo(){
+  if(S.settings.cert&&!S.settings.demoMode&&
+     !confirm('Nahradit současný certifikát ukázkovým testovacím? Ostré odesílání pak nepůjde, dokud znovu nepřidáte vlastní certifikát.'))return;
+  try{
+    const buf=unb64(DEMO_P12_B64);
+    const info=await parseP12AndStoreKey(buf,DEMO_P12_PASS);
+    S.settings.cert=info;S.settings.demoMode=true;S.settings.eetEnv='playground';
+    S.settings.unitId='241';S.settings.pokladnaId='POKL1';S.settings.eetVerified=false;
+    audit('ukazkovy-rezim-zapnut',info.eic);await saveState();render();
+    toast('Ukázkový režim EET zapnutý – nic se neeviduje 🧪',5000);
+  }catch(e){console.error(e);toast('Ukázkový režim se nepodařilo zapnout: '+e.message,6000)}
+}
+function disableDemoForm(){
+  const n=S.diary.filter(d=>d.test).length;
+  openSheet(`<h2>Vypnout ukázkový režim?</h2>
+  <p>Testovací certifikát se z aplikace odstraní. ${n?`V přehledu je <b>${n}</b> testovacích položek – můžete je rovnou smazat, nebo si je nechat (jsou označené „test“).`:'Žádné testovací položky v přehledu nejsou.'}</p>
+  <div class="btnrow" style="flex-direction:column">
+    ${n?`<button class="btn danger" onclick="disableDemo(true)">Vypnout a smazat testovací položky (${n})</button>`:''}
+    <button class="btn primary" onclick="disableDemo(false)">Vypnout${n?' a položky ponechat':''}</button>
+    <button class="btn ghost" onclick="closeSheet()">Zpět</button></div>`);
+}
+async function disableDemo(deleteItems){
+  await idbDel('keys','eetKey');
+  S.settings.cert=null;S.settings.demoMode=false;S.settings.eetVerified=false;
+  if(deleteItems){
+    const ids=new Set(S.diary.filter(d=>d.test).map(d=>d.id));
+    const apptIds=new Set(S.diary.filter(d=>d.test).map(d=>d.apptId));
+    S.eetQueue=S.eetQueue.filter(q=>!ids.has(q.diaryId));
+    S.diary=S.diary.filter(d=>!d.test);
+    S.appointments=S.appointments.filter(a=>!a.test&&!apptIds.has(a.id));
+  }
+  audit('ukazkovy-rezim-vypnut',deleteItems?'vcetne smazani testovacich polozek':'');
+  await saveState();closeSheet();render();toast('Ukázkový režim vypnutý');
 }
 
 /* ---------- Průvodce přidáním klíče (podle PRUVODCE-KLIC.md) ---------- */
@@ -1279,7 +1455,7 @@ async function importCert(){
   try{
     const buf=new Uint8Array(await f.arrayBuffer());
     const info=await parseP12AndStoreKey(buf,pass);
-    S.settings.cert=info;S.settings.eetVerified=false;
+    S.settings.cert=info;S.settings.eetVerified=false;S.settings.demoMode=false;
     audit('eet-certifikat-importovan',info.eic);await saveState();
     $('#gPass').value='';
     $('#gCertState').innerHTML='✓ Certifikát <b>'+esc(info.eic)+'</b> je přidaný, platí do '+
@@ -1440,7 +1616,7 @@ async function doRestore(){
     const data=JSON.parse(new TextDecoder().decode(plain));
     if(!confirm('Opravdu přepsat současná data zálohou z '+new Date(data.exportedAt).toLocaleString('cs-CZ')+'?'))return;
     S=data.state;migrateState();audit('zaloha-obnovena',data.exportedAt);await saveState();
-    closeSheet();show('dnes');toast('Data obnovena ✓');
+    closeSheet();show('zapis');toast('Data obnovena ✓');
   }catch(e){console.error(e);toast('Obnova se nepovedla – špatné heslo nebo soubor',5000)}
 }
 
@@ -1706,7 +1882,7 @@ async function driveRestoreApply(){
   if(!S.google||!S.google.enabled)S.google=keepGoogle; // nastavení zálohy tohoto telefonu zůstává
   audit('google-zaloha-obnovena',pendingRestore.data.exportedAt);
   pendingRestore=null;
-  await saveState();closeSheet();show('dnes');toast('Data obnovena z Google Drive ✓');
+  await saveState();closeSheet();show('zapis');toast('Data obnovena z Google Drive ✓');
 }
 
 /* --- export do Google Sheets --- */
@@ -1838,7 +2014,7 @@ if('serviceWorker' in navigator&&location.protocol.startsWith('http')){
 (async()=>{
   await loadState();
   if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
-  show('dnes');
+  show('zapis');
   processQueue(false);
   scheduleDriveBackup(1500);
 })();
